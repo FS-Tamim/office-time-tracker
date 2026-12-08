@@ -72,6 +72,16 @@ export async function requestPermissions() {
   return { ok: true };
 }
 
+export async function requestForeground() {
+  const r = await Location.requestForegroundPermissionsAsync();
+  return { granted: r.status === 'granted', canAskAgain: r.canAskAgain };
+}
+
+export async function requestBackground() {
+  const r = await Location.requestBackgroundPermissionsAsync();
+  return { granted: r.status === 'granted', canAskAgain: r.canAskAgain };
+}
+
 export async function getPermissionState() {
   const fg = await Location.getForegroundPermissionsAsync();
   const bg = await Location.getBackgroundPermissionsAsync();

@@ -33,12 +33,20 @@ import {
   getPermissionState,
   isTracking,
   locationServicesOn,
+  requestBackground,
+  requestForeground,
   requestPermissions,
   startTracking,
   stopTracking,
   turnOnLocation,
 } from './src/tracking';
-import { clearStatusNotification, setupNotifications, updateStatusNotification } from './src/notify';
+import {
+  clearStatusNotification,
+  getNotificationPermission,
+  requestNotificationPermission,
+  setupNotifications,
+  updateStatusNotification,
+} from './src/notify';
 import {
   DAY_NAMES,
   MONTH_NAMES,
@@ -118,7 +126,7 @@ export default function App() {
   const [sessions, setSessions] = useState([]);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [tracking, setTracking] = useState(false);
-  const [perm, setPerm] = useState({ foreground: false, background: false });
+  const [perm, setPerm] = useState({ foreground: false, background: false, notifications: false });
   const [lastCheck, setLastCheck] = useState(null);
   const [gpsOn, setGpsOn] = useState(true);
   const [tab, setTab] = useState('today');
@@ -134,7 +142,7 @@ export default function App() {
   const { C, S } = theme;
 
   const reload = useCallback(async () => {
-    const [o, s, st, tr, p, lc, g] = await Promise.all([
+    const [o, s, st, trk, p, lc, g, nt] = await Promise.all([
       getOffice(),
       getSessions(),
       getSettings(),
@@ -142,13 +150,24 @@ export default function App() {
       getPermissionState(),
       getLastCheck(),
       locationServicesOn(),
+      getNotificationPermission(),
     ]);
+    let tr = trk;
+    // Everything allowed and an office is set, but tracking isn't running
+    // (e.g. permissions were just granted): start it automatically.
+    if (o && !tr && p.foreground && p.background) {
+      try {
+        await startTracking(o);
+        tr = true;
+      } catch {}
+    }
+    if (o && nt) updateStatusNotification();
     setGpsOn(g);
     setOffice(o);
     setSessions(s);
     setSettings(st);
     setTracking(tr);
-    setPerm(p);
+    setPerm({ ...p, notifications: nt });
     setLastCheck(lc);
     setNow(Date.now());
     setLoaded(true);
@@ -201,10 +220,19 @@ export default function App() {
     updateStatusNotification();
   };
 
+  const allAllowed = perm.foreground && perm.background && perm.notifications && gpsOn;
+
   let content;
   if (!loaded) {
     content = <SafeAreaView style={S.screen} />;
+  } else if (!settings.termsAccepted) {
+    // Step 1 (first launch only): terms & what is tracked
+    content = <TermsScreen onAccept={() => changeSettings({ ...settings, termsAccepted: Date.now() })} />;
+  } else if (!allAllowed) {
+    // Step 2: every permission before anything else
+    content = <PermissionsScreen perm={perm} gpsOn={gpsOn} onRefresh={reload} />;
   } else if (!office || editingOffice) {
+    // Step 3: office, working days, target -> tracking + notification start
     content = (
       <SetupScreen
         existing={office}
@@ -323,6 +351,170 @@ export default function App() {
       <StatusBar style={dark ? 'light' : 'dark'} />
       {content}
     </ThemeCtx.Provider>
+  );
+}
+
+// ---------------------------------------------------------------- Terms (first launch)
+const TERMS = [
+  {
+    title: 'What WorkPin tracks',
+    points: [
+      "Your phone's GPS location, checked automatically every minute (you can change how often in Settings).",
+      'Location is checked all the time, including when the app is closed or the phone is locked.',
+      'From each check, WorkPin only works out whether you are inside your office area and records the times you arrive and leave.',
+    ],
+  },
+  {
+    title: 'What WorkPin does NOT do',
+    points: [
+      'It does not upload, sell or share your location or hours. Everything is stored only on this phone.',
+      'It does not need Wi-Fi or mobile data. It uses GPS only.',
+      'It does not keep a map or history of the places you go. It keeps only your office sessions.',
+    ],
+  },
+  {
+    title: 'What you will see',
+    points: [
+      'A permanent "WorkPin is checking your location" notification. Android requires this for background location.',
+      "A notification with today's, this week's and this month's office time.",
+    ],
+  },
+  {
+    title: 'You stay in control',
+    points: [
+      'You can pause tracking, change the check frequency, hide the time notification, or erase all data at any time in Settings.',
+      'Hours are worked out from phone GPS, which can be off by some metres, so treat them as a personal record, not an official attendance system.',
+      'Uninstalling the app deletes all of its data.',
+    ],
+  },
+];
+
+function TermsContent() {
+  const { S } = useTheme();
+  return TERMS.map((sec) => (
+    <View key={sec.title} style={S.card}>
+      <Text style={[S.listMain, { marginBottom: 6 }]}>{sec.title}</Text>
+      {sec.points.map((pt) => (
+        <Text key={pt} style={[S.sub, { marginBottom: 6 }]}>•  {pt}</Text>
+      ))}
+    </View>
+  ));
+}
+
+function TermsScreen({ onAccept }) {
+  const { C, S } = useTheme();
+  const [agree, setAgree] = useState(false);
+  return (
+    <SafeAreaView style={S.screen}>
+      <ScrollView contentContainerStyle={S.body}>
+        <Text style={S.bigTitle}>Welcome to WorkPin</Text>
+        <Text style={[S.sub, { marginBottom: 12 }]}>
+          WorkPin counts the time you spend at your office automatically. Please read how it works before you start.
+        </Text>
+        <Text style={S.section}>Terms & privacy</Text>
+        <TermsContent />
+        <Pressable style={[S.row, { alignItems: 'center', paddingVertical: 8 }]} onPress={() => setAgree(!agree)}>
+          <View style={[S.checkbox, agree && { backgroundColor: C.primary, borderColor: C.primary }]}>
+            {agree && <Text style={{ color: '#fff', fontWeight: '800' }}>✓</Text>}
+          </View>
+          <Text style={[S.listMain, S.flex]}>I have read and agree to these terms</Text>
+        </Pressable>
+        <Btn title="Agree and continue" onPress={onAccept} disabled={!agree} />
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+// ---------------------------------------------------------------- Permissions (before setup)
+async function openBatterySettings() {
+  try {
+    await Linking.sendIntent('android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS');
+  } catch {
+    Linking.openSettings();
+  }
+}
+
+function PermissionsScreen({ perm, gpsOn, onRefresh }) {
+  const { C, S } = useTheme();
+  const ask = (fn) => async () => {
+    const r = await fn();
+    // Already refused twice: Android won't show the dialog again, so open Settings.
+    if (r && r.granted === false && r.canAskAgain === false) Linking.openSettings();
+    onRefresh();
+  };
+  const items = [
+    {
+      key: 'fg',
+      title: '1. Location while using the app',
+      desc: 'Needed to set your office location and check whether you are there.',
+      ok: perm.foreground,
+      button: 'Allow',
+      onPress: ask(requestForeground),
+    },
+    {
+      key: 'bg',
+      title: '2. Location all the time',
+      desc: 'Needed so office time is counted when the app is closed. On the next screen choose "Allow all the time".',
+      ok: perm.background,
+      locked: !perm.foreground,
+      button: 'Allow',
+      onPress: ask(requestBackground),
+    },
+    {
+      key: 'nt',
+      title: '3. Notifications',
+      desc: "Needed to show today's and this week's office time in the notification bar.",
+      ok: perm.notifications,
+      button: 'Allow',
+      onPress: ask(requestNotificationPermission),
+    },
+    {
+      key: 'gps',
+      title: '4. Turn on Location (GPS)',
+      desc: "The phone's Location switch must be on. No Wi-Fi or mobile data is needed.",
+      ok: gpsOn,
+      button: 'Turn on',
+      onPress: async () => {
+        await turnOnLocation();
+        onRefresh();
+      },
+    },
+  ];
+  const done = items.filter((i) => i.ok).length;
+
+  return (
+    <SafeAreaView style={S.screen}>
+      <ScrollView contentContainerStyle={S.body}>
+        <Text style={S.bigTitle}>Allow access</Text>
+        <Text style={[S.sub, { marginBottom: 12 }]}>
+          WorkPin needs these permissions to count your office time automatically. ({done} of {items.length} done)
+        </Text>
+        {items.map((it) => (
+          <View key={it.key} style={[S.card, it.ok && { backgroundColor: C.greenBg }]}>
+            <View style={S.spread}>
+              <Text style={[S.listMain, S.flex]}>{it.title}</Text>
+              {it.ok && <Text style={{ color: C.green, fontWeight: '800' }}>✓ Allowed</Text>}
+            </View>
+            <Text style={[S.sub, { marginTop: 4 }]}>{it.desc}</Text>
+            {!it.ok && (
+              <Btn
+                title={it.locked ? 'Allow step 1 first' : it.button}
+                onPress={it.onPress}
+                disabled={!!it.locked}
+              />
+            )}
+          </View>
+        ))}
+        <View style={S.card}>
+          <Text style={S.listMain}>Recommended: let WorkPin run in the background</Text>
+          <Text style={[S.sub, { marginTop: 4 }]}>
+            Some phones stop apps to save battery. In the list that opens, find WorkPin and choose "Don't optimise" / "Unrestricted".
+          </Text>
+          <Btn title="Open battery settings" variant="outline" onPress={openBatterySettings} />
+        </View>
+        <Text style={S.hint}>This page moves on automatically once steps 1–4 are done. If a dialog doesn't appear, Android's Settings opens so you can allow it there.</Text>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
@@ -672,6 +864,7 @@ function SettingsScreen({ office, settings, now, tracking, perm, onChangeOffice,
   const autoMonthly = monthlyTargetMs({ ...settings, monthlyTarget: null }, startOfMonth(now)) / 3600000;
   const monthly = settings.monthlyTarget != null ? settings.monthlyTarget : autoMonthly;
   const theme = settings.theme || 'system';
+  const [showTerms, setShowTerms] = useState(false);
 
   return (
     <View>
@@ -766,6 +959,20 @@ function SettingsScreen({ office, settings, now, tracking, perm, onChangeOffice,
           <Chip label="Hide" active={settings.showNotification === false} onPress={() => set({ showNotification: false })} />
         </View>
       </View>
+
+      <Text style={S.section}>Background running</Text>
+      <View style={S.card}>
+        <Text style={S.sub}>If tracking stops when the phone is idle, set WorkPin to "Don't optimise" / "Unrestricted".</Text>
+        <Btn title="Open battery settings" variant="outline" onPress={openBatterySettings} />
+      </View>
+
+      <Text style={S.section}>Terms & privacy</Text>
+      <Btn title={showTerms ? 'Hide terms' : 'View terms & what is tracked'} variant="outline" onPress={() => setShowTerms(!showTerms)} />
+      {showTerms && (
+        <View style={{ marginTop: 12 }}>
+          <TermsContent />
+        </View>
+      )}
 
       <Text style={S.section}>Data</Text>
       <Text style={S.hint}>All data stays on this phone only. Nothing is uploaded.</Text>
@@ -951,6 +1158,7 @@ function makeStyles(C) {
     btnTextDark: { color: C.primary },
     stepBtn: { width: 56, marginTop: 0 },
     stepValue: { flex: 1, textAlign: 'center', fontSize: 24, fontWeight: '800', color: C.text },
+    checkbox: { width: 26, height: 26, borderRadius: 6, borderWidth: 2, borderColor: C.sub, alignItems: 'center', justifyContent: 'center', marginRight: 4 },
     chip: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 20, backgroundColor: C.card, borderWidth: 1, borderColor: C.grey },
     chipActive: { backgroundColor: C.primary, borderColor: C.primary },
     chipText: { fontSize: 14, color: C.text, fontWeight: '600' },

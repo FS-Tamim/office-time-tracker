@@ -27,6 +27,38 @@ Notifications.setNotificationHandler({
   }),
 });
 
+async function ensureChannel() {
+  if (Platform.OS === 'android') {
+    await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
+      name: 'Office time status',
+      importance: Notifications.AndroidImportance.LOW,
+      sound: null,
+      vibrationPattern: null,
+      enableVibrate: false,
+      showBadge: false,
+    });
+  }
+}
+
+export async function getNotificationPermission() {
+  try {
+    const r = await Notifications.getPermissionsAsync();
+    return r.status === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+export async function requestNotificationPermission() {
+  try {
+    await ensureChannel(); // Android 13+ needs a channel before it shows the permission dialog
+    const r = await Notifications.requestPermissionsAsync();
+    return { granted: r.status === 'granted', canAskAgain: r.canAskAgain };
+  } catch {
+    return { granted: false, canAskAgain: false };
+  }
+}
+
 export async function setupNotifications() {
   try {
     if (Platform.OS === 'android') {
