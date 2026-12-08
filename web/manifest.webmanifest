@@ -1,0 +1,15 @@
+{
+  "name": "WorkPin — Office Time Tracker",
+  "short_name": "WorkPin",
+  "description": "Counts the time you spend at your office from your location, with daily, weekly and monthly reports.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F4F6F8",
+  "theme_color": "#2563EB",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
