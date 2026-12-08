@@ -102,6 +102,10 @@ const DARK = {
 const ThemeCtx = createContext({ C: LIGHT, S: null, dark: false });
 const useTheme = () => useContext(ThemeCtx);
 
+const MIN_RADIUS = 20;
+const MAX_RADIUS = 2000;
+const RADIUS_PRESETS = [30, 40, 50, 60, 80, 100, 150, 250];
+
 const fmtInterval = (sec) => (sec < 60 ? `${sec} sec` : sec === 60 ? '1 min' : `${sec / 60} min`);
 
 // Display order of weekdays, starting from the user's chosen first day.
@@ -264,6 +268,13 @@ export default function App() {
             <SettingsScreen
               {...common}
               onChangeOffice={() => setEditingOffice(true)}
+              onRadius={async (r) => {
+                const o = { ...office, radius: r };
+                await saveOffice(o);
+                setOffice(o);
+                if (tracking) await startTracking(o); // apply the new distance immediately
+                verifyLocation(o);
+              }}
               onSettings={changeSettings}
               onToggleTracking={async () => {
                 if (tracking) await stopTracking();
@@ -322,7 +333,8 @@ function SetupScreen({ existing, settings, onSaved, onCancel }) {
   const [name, setName] = useState(existing ? existing.name : '');
   const [lat, setLat] = useState(existing ? String(existing.latitude) : '');
   const [lng, setLng] = useState(existing ? String(existing.longitude) : '');
-  const [radius, setRadius] = useState(existing ? existing.radius : 150);
+  const [radiusText, setRadiusText] = useState(String(existing ? existing.radius : 100));
+  const radius = parseInt(radiusText, 10);
   const [workDays, setWorkDays] = useState(settings.workDays);
   const [daily, setDaily] = useState(settings.dailyTarget);
   const [busy, setBusy] = useState(false);
@@ -362,6 +374,9 @@ function SetupScreen({ existing, settings, onSaved, onCancel }) {
     if (!name.trim()) return Alert.alert('Enter an office name');
     if (!isFinite(latitude) || !isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
       return Alert.alert('Set the office location', 'Tap "Use my current location" while at the office, or paste coordinates from Google Maps.');
+    }
+    if (!(radius >= MIN_RADIUS && radius <= MAX_RADIUS)) {
+      return Alert.alert('Check the distance limit', `Enter a distance between ${MIN_RADIUS} m and ${MAX_RADIUS} m.`);
     }
     setBusy(true);
     try {
@@ -409,13 +424,26 @@ function SetupScreen({ existing, settings, onSaved, onCancel }) {
             <TextInput style={[S.input, S.flex]} value={lng} onChangeText={setLng} placeholder="Longitude" placeholderTextColor={C.sub} keyboardType="numbers-and-punctuation" />
           </View>
 
-          <Text style={S.label}>Office area radius</Text>
+          <Text style={S.label}>Distance limit (office area)</Text>
+          <Text style={S.hint}>You count as "in office" when you are within this distance of the office location.</Text>
+          <View style={[S.row, { alignItems: 'center' }]}>
+            <TextInput
+              style={[S.input, S.flex, { marginTop: 0 }]}
+              value={radiusText}
+              onChangeText={(v) => setRadiusText(v.replace(/[^0-9]/g, ''))}
+              placeholder="Distance"
+              placeholderTextColor={C.sub}
+              keyboardType="number-pad"
+              maxLength={4}
+            />
+            <Text style={[S.listMain, { width: 60 }]}>metres</Text>
+          </View>
           <View style={S.wrapRow}>
-            {[100, 150, 250, 400].map((r) => (
-              <Chip key={r} label={`${r} m`} active={radius === r} onPress={() => setRadius(r)} />
+            {RADIUS_PRESETS.map((r) => (
+              <Chip key={r} label={`${r} m`} active={radius === r} onPress={() => setRadiusText(String(r))} />
             ))}
           </View>
-          <Text style={S.hint}>150 m suits most buildings. Use a larger value for big campuses.</Text>
+          <Text style={S.hint}>Type any distance from {MIN_RADIUS} m to {MAX_RADIUS} m. Indoors, phone GPS can be off by 20–50 m, so very small limits (under 40 m) may sometimes miss you.</Text>
         </View>
 
         <View style={S.card}>
@@ -642,7 +670,7 @@ function ReportsScreen({ office, sessions, settings, now }) {
 }
 
 // ---------------------------------------------------------------- Settings
-function SettingsScreen({ office, settings, now, tracking, perm, onChangeOffice, onSettings, onToggleTracking, onClear }) {
+function SettingsScreen({ office, settings, now, tracking, perm, onChangeOffice, onRadius, onSettings, onToggleTracking, onClear }) {
   const { S } = useTheme();
   const set = (patch) => onSettings({ ...settings, ...patch });
   const autoWeekly = settings.dailyTarget * settings.workDays.length;
@@ -664,8 +692,15 @@ function SettingsScreen({ office, settings, now, tracking, perm, onChangeOffice,
       <View style={S.card}>
         <Text style={S.listMain}>{office.name}</Text>
         <Text style={S.sub}>
-          {office.latitude.toFixed(5)}, {office.longitude.toFixed(5)} · radius {office.radius} m
+          {office.latitude.toFixed(5)}, {office.longitude.toFixed(5)}
         </Text>
+        <Text style={S.label}>Distance limit</Text>
+        <Stepper
+          value={`${office.radius} m`}
+          onMinus={() => onRadius(Math.max(MIN_RADIUS, office.radius - 10))}
+          onPlus={() => onRadius(Math.min(MAX_RADIUS, office.radius + 10))}
+        />
+        <Text style={S.hint}>Changes by 10 m. To type an exact distance, use "Change office location".</Text>
         <Btn title="Change office location" variant="outline" onPress={onChangeOffice} />
       </View>
 
