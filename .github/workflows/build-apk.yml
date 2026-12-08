@@ -27,7 +27,7 @@ jobs:
       - name: Install dependencies
         run: |
           npm install
-          npx expo install react react-native expo-location expo-task-manager expo-status-bar @react-native-async-storage/async-storage
+          npx expo install --check || true
 
       - name: Generate native Android project
         run: npx expo prebuild --platform android --no-install
