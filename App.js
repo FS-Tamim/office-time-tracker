@@ -398,7 +398,7 @@ function SetupScreen({ existing, settings, onSaved, onCancel }) {
 
         <View style={S.card}>
           <Text style={S.label}>Office name</Text>
-          <TextInput style={S.input} value={name} onChangeText={setName} placeholder="e.g. UAP Campus" placeholderTextColor={C.sub} />
+          <TextInput style={S.input} value={name} onChangeText={setName} placeholder="Your office name" placeholderTextColor={C.sub} />
 
           <Text style={S.label}>Office location</Text>
           <Btn title={busy ? 'Getting location…' : '📍 Use my current location'} onPress={useHere} disabled={busy} />
