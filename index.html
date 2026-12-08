@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WorkPin</title>
+<meta name="description" content="WorkPin counts the time you spend at your office using your location, with daily, weekly and monthly reports and targets.">
+<meta name="theme-color" content="#2563EB">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#F4F6F8;--card:#fff;--text:#1B2430;--sub:#667085;--primary:#2563EB;--green:#16A34A;--greenBg:#DCFCE7;--grey:#E5E7EB;--line:#F1F2F4;--input:#FAFAFA;--off:#CBD5E1;--red:#DC2626;--amberBg:#FEF3C7;--amber:#92400E;color-scheme:light}
+:root[data-theme=dark]{--bg:#0F141A;--card:#1A212B;--text:#E6EAF0;--sub:#9AA4B2;--primary:#3B82F6;--green:#22C55E;--greenBg:#12301F;--grey:#2A3340;--line:#232B36;--input:#11171E;--off:#475569;--red:#EF4444;--amberBg:#3A2E12;--amber:#FCD34D;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input{font:inherit;color:inherit}
+.wrap{max-width:640px;margin:0 auto;padding:0 16px calc(96px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--grey);padding:calc(12px + env(safe-area-inset-top)) 20px 12px}
+header .in{max-width:608px;margin:0 auto;display:flex;align-items:center;gap:12px}
+header img{width:36px;height:36px;border-radius:9px}
+header h1{font-size:20px;margin:0;line-height:1.1}
+header p{margin:0;font-size:13px;color:var(--sub)}
+h2{font-size:26px;margin:28px 0 6px;line-height:1.15}
+.card{background:var(--card);border-radius:14px;padding:16px;margin:0 0 12px}
+.ok{background:var(--greenBg)}
+.sub{color:var(--sub);font-size:14px;margin:0}
+.hint{color:var(--sub);font-size:12.5px;margin:6px 0}
+.sec{font-size:13px;font-weight:700;color:var(--sub);text-transform:uppercase;letter-spacing:.02em;margin:18px 0 6px}
+.label{font-size:14px;font-weight:600;margin:12px 0 6px;display:block}
+.row{display:flex;gap:8px;align-items:center}
+.wraprow{display:flex;flex-wrap:wrap;gap:8px}
+.spread{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.grow{flex:1}
+input[type=text],input[type=number]{width:100%;border:1px solid var(--grey);border-radius:10px;padding:12px;font-size:16px;background:var(--input)}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:13px 16px;font-weight:700;font-size:15px;margin-top:8px;cursor:pointer;background:var(--primary);color:#fff;min-height:46px}
+.btn.out{background:var(--card);color:var(--primary);border:1.5px solid var(--primary)}
+.btn.ghost{background:none;color:var(--primary)}
+.btn.danger{background:var(--red)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.sm{width:auto;margin:0;padding:10px 16px}
+.chip{border:1px solid var(--grey);background:var(--card);border-radius:20px;padding:8px 14px;font-weight:600;font-size:14px;cursor:pointer;min-height:40px}
+.chip.on{background:var(--primary);border-color:var(--primary);color:#fff}
+.status{font-weight:700}
+.big{font-size:44px;font-weight:800;margin:6px 0 0;line-height:1.1;font-variant-numeric:tabular-nums}
+.tag{font-size:12px;font-weight:700;color:var(--sub);background:var(--grey);border-radius:10px;padding:3px 10px}
+.track{height:10px;border-radius:5px;background:var(--grey);margin-top:10px;overflow:hidden}
+.fill{height:100%;background:var(--primary);border-radius:5px}
+.fill.done{background:var(--green)}
+.warn{background:var(--amberBg);color:var(--amber);border-radius:12px;padding:12px;margin:12px 0;font-size:14px;cursor:pointer;border:0;width:100%;text-align:left}
+.list .it{display:flex;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.list .it:last-child{border-bottom:0}
+.list b{font-weight:600}
+.list span{color:var(--sub);font-size:14px;white-space:nowrap}
+.x{border:0;background:none;color:var(--sub);cursor:pointer;font-size:18px;padding:0 4px}
+.chart{display:flex;align-items:flex-end;gap:6px;height:180px}
+.col{flex:1;display:flex;flex-direction:column;align-items:center;height:100%}
+.col small{font-size:10px;color:var(--sub);height:14px}
+.area{flex:1;width:100%;position:relative;display:flex;align-items:flex-end}
+.bar{width:100%;border-radius:6px 6px 0 0;min-height:2px;background:var(--primary)}
+.mark{position:absolute;left:-2px;right:-2px;height:2px;background:var(--text)}
+.col em{font-style:normal;font-size:11px;color:var(--sub);margin-top:4px;white-space:nowrap}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.stats .card{padding:12px}
+.stats b{display:block;font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
+.step{display:flex;align-items:center;gap:8px}
+.step .btn{width:56px;margin:0}
+.step output{flex:1;text-align:center;font-size:24px;font-weight:800}
+nav[hidden]{display:none}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--grey);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav button{flex:1;border:0;background:none;padding:14px 0;font-weight:600;font-size:15px;color:var(--sub);cursor:pointer;min-height:52px}
+nav button.on{color:var(--primary)}
+.check{display:flex;gap:10px;align-items:center;padding:8px 0;cursor:pointer;font-weight:600}
+.check input{width:22px;height:22px;accent-color:var(--primary)}
+ul.terms{margin:6px 0 0;padding-left:18px;color:var(--sub);font-size:14px}
+ul.terms li{margin-bottom:6px}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;z-index:9;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.show{opacity:1}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div class="in"><img src="icon-192.png" alt=""><div><h1>WorkPin</h1><p id="hsub">Office time tracker</p></div></div></header>
+<main class="wrap" id="app"></main>
+<nav id="nav" hidden>
+  <button data-tab="today">Today</button><button data-tab="reports">Reports</button><button data-tab="settings">Settings</button>
+</nav>
+<div class="toast" id="toast"></div>
+<input type="file" id="importFile" accept="application/json" hidden>
+
+<script>
+{
+// ------------------------------------------------------------------ storage
+const KEY = 'workpin.web.v1';
+const DEF = { workDays: [0,1,2,3,4], dailyTarget: 8, weeklyTarget: null, monthlyTarget: null, weekStartsOn: 0,
+  theme: 'system', checkIntervalSec: 60, notify: true, wake: false };
+const blank = () => ({ office: null, sessions: [], settings: { ...DEF }, termsAccepted: null, lastCheck: null });
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (s) return { ...blank(), ...s, settings: { ...DEF, ...(s.settings || {}) } };
+  } catch (e) {}
+  return blank();
+}
+let st = load();
+function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
+
+// ------------------------------------------------------------------ dates & formatting
+const H = 3600000, MIN = 60000;
+const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const sod = t => { const d = new Date(t); d.setHours(0,0,0,0); return d.getTime(); };
+const addDays = (t, n) => { const d = new Date(t); d.setDate(d.getDate() + n); return d.getTime(); };
+const som = t => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); };
+const addMonths = (t, n) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth() + n, 1).getTime(); };
+const sow = (t, ws) => { const d0 = sod(t); return addDays(d0, -((new Date(d0).getDay() - ws + 7) % 7)); };
+const pad = n => String(n).padStart(2, '0');
+const dur = ms => { const m = Math.floor(Math.max(0, ms) / MIN), h = Math.floor(m / 60); return h ? `${h}h ${pad(m % 60)}m` : `${m % 60}m`; };
+const hrs = h => `${Number.isInteger(h) ? h : h.toFixed(1)}h`;
+const tm = t => { const d = new Date(t); let h = d.getHours(); const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${h}:${pad(d.getMinutes())} ${ap}`; };
+const dayLbl = t => { const d = new Date(t); return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`; };
+const monLbl = t => { const d = new Date(t); return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
+const isoDay = t => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtInt = s => s < 60 ? `${s} sec` : s === 60 ? '1 min' : `${s / 60} min`;
+
+// ------------------------------------------------------------------ targets & totals
+const S = () => st.settings;
+const isWork = t => S().workDays.includes(new Date(t).getDay());
+const countWork = (from, to) => { let n = 0; for (let d = sod(from); d < to; d = addDays(d, 1)) if (isWork(d)) n++; return n; };
+const dayTarget = t => isWork(t) ? S().dailyTarget * H : 0;
+const weekTarget = () => (S().weeklyTarget != null ? S().weeklyTarget : S().dailyTarget * S().workDays.length) * H;
+const monthTarget = m => S().monthlyTarget != null ? S().monthlyTarget * H : S().dailyTarget * countWork(m, addMonths(m, 1)) * H;
+function overlap(from, to, now = Date.now()) {
+  let t = 0;
+  for (const s of st.sessions) { const e = s.end == null ? now : s.end; const ms = Math.min(e, to) - Math.max(s.start, from); if (ms > 0) t += ms; }
+  return t;
+}
+const daysWorked = (from, to, now) => { let n = 0; for (let d = from; d < to; d = addDays(d, 1)) if (overlap(d, addDays(d, 1), now) >= 15 * MIN) n++; return n; };
+
+// ------------------------------------------------------------------ sessions
+const openS = () => { const l = st.sessions[st.sessions.length - 1]; return l && l.end == null ? l : null; };
+const interval = () => S().checkIntervalSec * 1000;
+function finalize(s) { if (s.end - s.start < MIN) st.sessions.splice(st.sessions.indexOf(s), 1); }
+function enter(ts, src = 'auto') {
+  const s = openS();
+  if (s) {
+    const seen = s.lastSeen || s.start;
+    // Page was closed for a while. Same day and still in the office: count the time in between.
+    // Different day: close the old session where we last saw you.
+    if (s.source !== 'manual' && ts - seen > 15 * MIN && sod(seen) !== sod(ts)) {
+      s.end = seen + interval(); finalize(s);
+    } else { s.lastSeen = ts; return; }
+  }
+  const l = st.sessions[st.sessions.length - 1];
+  if (l && l.end != null && ts - l.end < 5 * MIN) { l.end = null; l.lastSeen = ts; return; }
+  st.sessions.push({ id: String(ts), start: ts, end: null, lastSeen: ts, source: src });
+}
+function exit(ts, manual = false) {
+  const s = openS(); if (!s) return;
+  // Close at the last moment we actually saw you inside (plus one check interval), not when the page reopened.
+  s.end = manual || s.source === 'manual' ? ts : Math.min(ts, (s.lastSeen || s.start) + interval());
+  s.end = Math.max(s.end, s.start); finalize(s);
+}
+
+// ------------------------------------------------------------------ location
+const dist = (a, b) => { const R = 6371000, r = x => x * Math.PI / 180, dLa = r(b.latitude - a.latitude), dLo = r(b.longitude - a.longitude);
+  const h = Math.sin(dLa/2)**2 + Math.cos(r(a.latitude)) * Math.cos(r(b.latitude)) * Math.sin(dLo/2)**2; return 2 * R * Math.asin(Math.sqrt(h)); };
+let watchId = null, timer = null, geoState = 'prompt', locError = null, wakeLock = null;
+const GEO = { enableHighAccuracy: true, timeout: 30000, maximumAge: 0 };
+function evaluate(c, ts) {
+  const o = st.office; if (!o) return;
+  const d = dist(c, o), acc = c.accuracy || 0; let inside = null;
+  if (acc <= 250) { const buf = Math.max(30, Math.min(acc, 100)); if (d <= o.radius) inside = true; else if (d > o.radius + buf) inside = false; }
+  const before = !!openS();
+  if (inside === true) enter(ts); else if (inside === false) exit(ts);
+  st.lastCheck = { at: ts, distance: Math.round(d), accuracy: Math.round(acc), inside };
+  locError = null; save();
+  const after = !!openS();
+  if (before !== after) notify(after ? 'Arrived at the office' : 'Left the office');
+  render();
+}
+const onPos = p => evaluate(p.coords, Date.now());
+const onErr = e => { locError = e.code === 1 ? 'denied' : e.message || 'Location unavailable'; if (e.code === 1) geoState = 'denied'; render(); };
+function checkNow() { if (navigator.geolocation && st.office) navigator.geolocation.getCurrentPosition(onPos, onErr, GEO); }
+function startTracking() {
+  stopTracking();
+  if (!st.office || !navigator.geolocation) return;
+  watchId = navigator.geolocation.watchPosition(onPos, onErr, { ...GEO, maximumAge: 10000 });
+  timer = setInterval(checkNow, interval());
+  checkNow();
+}
+function stopTracking() { if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null; clearInterval(timer); timer = null; }
+async function geoPermission() {
+  try { const p = await navigator.permissions.query({ name: 'geolocation' }); geoState = p.state; p.onchange = () => { geoState = p.state; render(); }; } catch (e) {}
+}
+function askLocation() {
+  return new Promise(res => navigator.geolocation.getCurrentPosition(
+    p => { geoState = 'granted'; res(p); }, e => { if (e.code === 1) geoState = 'denied'; locError = e.message; res(null); }, GEO));
+}
+async function keepAwake(on) {
+  try {
+    if (on && 'wakeLock' in navigator && document.visibilityState === 'visible') { wakeLock = await navigator.wakeLock.request('screen'); }
+    else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch (e) {}
+}
+
+// ------------------------------------------------------------------ notifications
+const notifState = () => 'Notification' in window ? Notification.permission : 'unsupported';
+function notify(title) {
+  if (!S().notify || notifState() !== 'granted') return;
+  const now = Date.now(), t = sod(now);
+  const body = `Today ${dur(overlap(t, addDays(t, 1), now))} · This week ${dur(overlap(sow(now, S().weekStartsOn), addDays(sow(now, S().weekStartsOn), 7), now))}`;
+  try {
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.ready.then(r => r.showNotification(title, { body, icon: 'icon-192.png', tag: 'workpin' }));
+    else new Notification(title, { body, icon: 'icon-192.png', tag: 'workpin' });
+  } catch (e) {}
+}
+
+// ------------------------------------------------------------------ UI helpers
+const $ = s => document.querySelector(s);
+const app = $('#app');
+let tab = 'today', view = null, reportMode = 'daily', editingOffice = false, showTerms = false, setupDraft = null;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2200); }
+function applyTheme() {
+  const m = S().theme, dark = m === 'dark' || (m === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name=theme-color]').content = dark ? '#1A212B' : '#2563EB';
+}
+const chip = (label, on, act) => `<button class="chip${on ? ' on' : ''}" data-act="${act}">${label}</button>`;
+const progress = (ms, target) => {
+  const p = target > 0 ? Math.min(1, ms / target) : 0;
+  return `<div class="track"><div class="fill${p >= 1 ? ' done' : ''}" style="width:${p * 100}%"></div></div>` +
+    (target > 0 ? (ms < target ? `<p class="hint">${dur(target - ms)} left to reach the target</p>` : `<p class="hint" style="color:var(--green)">Target reached ✓</p>`) : '');
+};
+const orderedDays = () => [0,1,2,3,4,5,6].map(i => (i + S().weekStartsOn) % 7);
+const dayPicker = (sel, prefix) => `<div class="wraprow">${orderedDays().map(d => chip(DAYS[d], sel.includes(d), `${prefix}:${d}`)).join('')}</div>`;
+const stepper = (val, act) => `<div class="step"><button class="btn out" data-act="${act}:-">−</button><output>${val}</output><button class="btn out" data-act="${act}:+">+</button></div>`;
+
+const TERMS = [
+  ['What WorkPin tracks', ["Your device's location while WorkPin is open, checked automatically (every minute by default; you can change this).",
+    'From each check WorkPin only works out whether you are inside your office area and records when you arrive and leave.']],
+  ['What WorkPin does NOT do', ['It does not upload, sell or share your location or hours. Everything is stored only in this browser on this device.',
+    'It does not keep a map or history of places you go. It keeps only your office sessions.']],
+  ['Important for the web version', ['A website cannot check your location when it is closed. Keep WorkPin open (you can turn on "Keep screen awake") for accurate counting.',
+    'If you close it while in the office and open it again the same day still in the office, the time in between is counted.',
+    'For fully automatic tracking in the background, use the WorkPin Android app.']],
+  ['You stay in control', ['You can pause tracking, change the check frequency, or erase all data at any time in Settings.',
+    'Hours come from device location, which can be off by some metres, so treat them as a personal record, not an official attendance system.',
+    'Clearing this website\'s data in your browser deletes your records. Use "Download backup" to keep a copy.']],
+];
+const termsHTML = () => TERMS.map(([t, pts]) => `<div class="card"><b>${t}</b><ul class="terms">${pts.map(p => `<li>${p}</li>`).join('')}</ul></div>`).join('');
+
+// ------------------------------------------------------------------ views
+function vTerms() {
+  return `<h2>Welcome to WorkPin</h2><p class="sub" style="margin-bottom:12px">WorkPin counts the time you spend at your office from your location. Please read how it works before you start.</p>
+  <div class="sec">Terms &amp; privacy</div>${termsHTML()}
+  <label class="check"><input type="checkbox" id="agree"> I have read and agree to these terms</label>
+  <button class="btn" id="agreeBtn" data-act="agree" disabled>Agree and continue</button>`;
+}
+function vPerms() {
+  const loc = geoState === 'granted', n = notifState();
+  const row = (ok, title, desc, btn) => `<div class="card${ok ? ' ok' : ''}"><div class="spread"><b>${title}</b>${ok ? '<span style="color:var(--green);font-weight:800">✓ Allowed</span>' : ''}</div><p class="sub" style="margin-top:4px">${desc}</p>${ok ? '' : btn}</div>`;
+  return `<h2>Allow access</h2><p class="sub" style="margin-bottom:12px">WorkPin needs your location to count office time. Notifications are optional.</p>
+  ${row(loc, '1. Location', 'Needed to set your office and check whether you are there.',
+    geoState === 'denied' ? `<p class="hint">Location is blocked for this site. Allow it in your browser's site settings (tap the icon next to the address), then reload.</p><button class="btn out" data-act="reload">Reload</button>` : `<button class="btn" data-act="askLoc">Allow location</button>`)}
+  ${n === 'unsupported' ? '' : row(n === 'granted', '2. Notifications (optional)', 'Shows a message when you arrive at or leave the office, with today\'s and this week\'s time.',
+    n === 'denied' ? `<p class="hint">Notifications are blocked for this site. You can allow them later in your browser's site settings.</p>` : `<button class="btn out" data-act="askNotif">Allow notifications</button>`)}
+  <button class="btn" data-act="permsDone" ${loc ? '' : 'disabled'}>Continue</button>
+  ${loc ? '' : '<p class="hint">Continue unlocks once location is allowed.</p>'}`;
+}
+function vSetup() {
+  const o = st.office, d = setupDraft || (setupDraft = { name: o ? o.name : '', lat: o ? String(o.latitude) : '', lng: o ? String(o.longitude) : '',
+    radius: String(o ? o.radius : 100), workDays: [...S().workDays], daily: S().dailyTarget, acc: null });
+  return `<h2>${o ? 'Change office' : 'Set up your office'}</h2><p class="sub" style="margin-bottom:12px">You count as "in office" when you are within your distance limit of the office location.</p>
+  <div class="card">
+    <label class="label" for="fName">Office name</label><input type="text" id="fName" value="${esc(d.name)}" placeholder="Your office name" maxlength="60">
+    <span class="label">Office location</span>
+    <button class="btn" data-act="useHere">📍 Use my current location</button>
+    ${d.acc != null ? `<p class="hint">Location accuracy about ±${d.acc} m</p>` : ''}
+    <p class="hint">Not at the office now? Paste coordinates from Google Maps (right-click or long-press the building, then copy).</p>
+    <div class="row"><input type="text" id="fLat" value="${esc(d.lat)}" placeholder="Latitude" inputmode="decimal"><input type="text" id="fLng" value="${esc(d.lng)}" placeholder="Longitude" inputmode="decimal"></div>
+    <label class="label" for="fRad">Distance limit (metres)</label><input type="number" id="fRad" value="${esc(d.radius)}" min="20" max="2000" inputmode="numeric">
+    <p class="hint">Enter any distance from 20 m to 2000 m.</p>
+  </div>
+  <div class="card"><span class="label">Working days</span>${dayPicker(d.workDays, 'sday')}
+    <span class="label">Daily target</span>${stepper(hrs(d.daily), 'sdaily')}
+    <p class="hint">Weekly and monthly targets can be set later in Settings.</p></div>
+  <button class="btn" data-act="saveOffice">Save and start tracking</button>
+  ${o ? '<button class="btn ghost" data-act="cancelSetup">Cancel</button>' : ''}`;
+}
+function vToday() {
+  const now = Date.now(), t = sod(now), work = isWork(t), todayMs = overlap(t, addDays(t, 1), now), s = openS(), dt = dayTarget(t);
+  const w = sow(now, S().weekStartsOn), m = som(now);
+  const lc = st.lastCheck, todays = st.sessions.filter(x => x.start < addDays(t, 1) && (x.end == null || x.end > t));
+  let warn = '';
+  if (geoState === 'denied' || locError === 'denied') warn = `<button class="warn" data-act="reload">📍 Location is blocked for this site, so office time can't be counted. Allow location in your browser's site settings, then tap here to reload.</button>`;
+  else if (watchId == null) warn = `<button class="warn" data-act="resume">⏸ Tracking is paused. Tap to start tracking.</button>`;
+  else if (locError) warn = `<div class="warn">Location problem: ${esc(locError)}. Make sure location is turned on.</div>`;
+  return `${warn}
+  <div class="card${s ? ' ok' : ''}"><div class="spread"><span class="status" style="color:${s ? 'var(--green)' : 'var(--sub)'}">${s ? '● In office' : '○ Away from office'}</span>${work ? '' : '<span class="tag">Day off</span>'}</div>
+    ${s ? `<p class="sub">since ${tm(s.start)}</p>` : ''}
+    <p class="big">${dur(todayMs)}</p>
+    ${work ? `<p class="sub">today · target ${dur(dt)}</p>${progress(todayMs, dt)}` : '<p class="sub">today · not a working day (time is still recorded)</p>'}
+  </div>
+  <div class="card">
+    <div class="spread"><b>This week</b><span class="sub">${dur(overlap(w, addDays(w, 7), now))} / ${dur(weekTarget())}</span></div>${progress(overlap(w, addDays(w, 7), now), weekTarget())}
+    <div style="height:10px"></div>
+    <div class="spread"><b>This month (${MONTHS[new Date(now).getMonth()]})</b><span class="sub">${dur(overlap(m, addMonths(m, 1), now))} / ${dur(monthTarget(m))}</span></div>${progress(overlap(m, addMonths(m, 1), now), monthTarget(m))}
+  </div>
+  <div class="row"><button class="btn out grow" data-act="checkNow">Check now</button>${s ? '<button class="btn out grow" data-act="manualOut">Check out</button>' : '<button class="btn out grow" data-act="manualIn">Check in manually</button>'}</div>
+  ${lc ? `<p class="hint">Last location check ${tm(lc.at)}: ${lc.distance} m from office (±${lc.accuracy} m). Checked every ${fmtInt(S().checkIntervalSec)} while WorkPin is open.</p>` : ''}
+  <div class="sec">Today's sessions</div>
+  <div class="card list">${todays.length ? todays.map(x => `<div class="it"><b>${tm(x.start)} → ${x.end == null ? 'now' : tm(x.end)}</b><span>${dur((x.end == null ? now : x.end) - x.start)}${x.source === 'manual' ? ' ✎' : ''} <button class="x" title="Delete session" aria-label="Delete session" data-act="del:${x.id}">×</button></span></div>`).join('') : '<p class="sub">No office time recorded yet today.</p>'}</div>
+  <p class="hint">Keep this page open for automatic counting. ${'wakeLock' in navigator ? 'Turn on "Keep screen awake" in Settings to stop your phone sleeping.' : ''}</p>`;
+}
+function reportData(now) {
+  if (reportMode === 'daily') {
+    const t = sod(now); return [...Array(7)].map((_, i) => { const d = addDays(t, i - 6); return { k: d, label: DAYS[new Date(d).getDay()], title: dayLbl(d), ms: overlap(d, addDays(d, 1), now), target: dayTarget(d), off: !isWork(d), extra: '' }; });
+  }
+  if (reportMode === 'weekly') {
+    const w0 = sow(now, S().weekStartsOn); return [...Array(6)].map((_, i) => { const w = addDays(w0, 7 * (i - 5)); return { k: w, label: `${new Date(w).getDate()}/${new Date(w).getMonth() + 1}`, title: `Week of ${dayLbl(w)}`, ms: overlap(w, addDays(w, 7), now), target: weekTarget(), off: false, extra: `${daysWorked(w, addDays(w, 7), now)} days` }; });
+  }
+  const m0 = som(now); return [...Array(6)].map((_, i) => { const m = addMonths(m0, i - 5); return { k: m, label: MONTHS[new Date(m).getMonth()], title: monLbl(m), ms: overlap(m, addMonths(m, 1), now), target: monthTarget(m), off: false, extra: `${daysWorked(m, addMonths(m, 1), now)} days` }; });
+}
+function vReports() {
+  const now = Date.now(), data = reportData(now);
+  const total = data.reduce((a, b) => a + b.ms, 0), tgt = data.reduce((a, b) => a + b.target, 0);
+  const max = Math.max(1, ...data.map(d => Math.max(d.ms, d.target)));
+  const met = data.filter(d => d.target > 0 && d.ms >= d.target).length, cnt = data.filter(d => d.target > 0).length;
+  const unit = { daily: 'working days', weekly: 'weeks', monthly: 'months' }[reportMode];
+  return `<div class="wraprow" style="margin-top:16px">${chip('Daily', reportMode === 'daily', 'rm:daily')}${chip('Weekly', reportMode === 'weekly', 'rm:weekly')}${chip('Monthly', reportMode === 'monthly', 'rm:monthly')}</div>
+  <div class="stats" style="margin-top:12px"><div class="card"><span class="sub">Total</span><b>${dur(total)}</b></div><div class="card"><span class="sub">Target</span><b>${dur(tgt)}</b></div><div class="card"><span class="sub">Achieved</span><b>${tgt ? Math.round(total / tgt * 100) + '%' : '–'}</b></div></div>
+  <div class="card"><div class="chart">${data.map(d => `<div class="col"><small>${d.ms > 0 ? (d.ms / H).toFixed(reportMode === 'monthly' ? 0 : 1) : ''}</small><div class="area">${d.target > 0 ? `<div class="mark" style="bottom:${d.target / max * 100}%"></div>` : ''}<div class="bar" style="height:${d.ms / max * 100}%;background:${d.off ? 'var(--off)' : d.target > 0 && d.ms >= d.target ? 'var(--green)' : 'var(--primary)'}"></div></div><em ${d.off ? 'style="color:var(--off)"' : ''}>${d.label}</em></div>`).join('')}</div>
+    <p class="hint">Hours per ${reportMode.replace('ly', '').replace('dai', 'day')}. Line = target. Green = target reached${reportMode === 'daily' ? ', grey = day off' : ''}. Target met on ${met} of ${cnt} ${unit}.</p></div>
+  <div class="card list">${data.slice().reverse().map(d => `<div class="it"><b>${d.title}</b><span>${dur(d.ms)}${d.off ? ' · off' : ` / ${dur(d.target)}`}${d.extra ? ` · ${d.extra}` : ''}</span></div>`).join('')}</div>
+  <div class="row"><button class="btn grow" data-act="copyReport">Copy report</button><button class="btn out grow" data-act="csv">Download CSV</button></div>`;
+}
+function vSettings() {
+  const s = S(), o = st.office, autoW = s.dailyTarget * s.workDays.length, wk = s.weeklyTarget != null ? s.weeklyTarget : autoW;
+  const autoM = s.dailyTarget * countWork(som(Date.now()), addMonths(som(Date.now()), 1)), mo = s.monthlyTarget != null ? s.monthlyTarget : autoM;
+  return `<div class="sec">Appearance</div><div class="wraprow">${chip('System', s.theme === 'system', 'theme:system')}${chip('☀️ Light', s.theme === 'light', 'theme:light')}${chip('🌙 Dark', s.theme === 'dark', 'theme:dark')}</div>
+  <div class="sec">Office</div><div class="card"><b>${esc(o.name)}</b><p class="sub">${o.latitude.toFixed(5)}, ${o.longitude.toFixed(5)}</p>
+    <label class="label" for="rad">Distance limit (metres)</label><div class="row"><input type="number" id="rad" value="${o.radius}" min="20" max="2000" inputmode="numeric"><button class="btn sm" data-act="saveRad">Save</button></div>
+    <p class="hint">You count as "in office" within this distance of the office location.</p>
+    <button class="btn out" data-act="editOffice">Change office location</button></div>
+  <div class="sec">Working days</div><div class="card">${dayPicker(s.workDays, 'wday')}<p class="hint">Days off are not counted against your targets. Time at the office on those days is still recorded.</p></div>
+  <div class="sec">Targets</div><div class="card">
+    <span class="label">Daily (each working day)</span>${stepper(hrs(s.dailyTarget), 'tdaily')}
+    <div class="spread" style="margin-top:12px"><span class="label">Weekly</span>${chip(s.weeklyTarget == null ? 'Auto ✓' : 'Use auto', s.weeklyTarget == null, 'autoW')}</div>${stepper(hrs(wk), 'tweekly')}
+    <p class="hint">Auto = daily target × ${s.workDays.length} working days = ${hrs(autoW)}</p>
+    <div class="spread" style="margin-top:12px"><span class="label">Monthly</span>${chip(s.monthlyTarget == null ? 'Auto ✓' : 'Use auto', s.monthlyTarget == null, 'autoM')}</div>${stepper(hrs(mo), 'tmonthly')}
+    <p class="hint">Auto = daily target × working days in each month (${hrs(autoM)} this month)</p></div>
+  <div class="sec">Week starts on</div><div class="wraprow">${DAYS.map((d, i) => chip(d, s.weekStartsOn === i, `ws:${i}`)).join('')}</div>
+  <div class="sec">Automatic location check</div><div class="card"><b>${watchId != null ? `On — every ${fmtInt(s.checkIntervalSec)} while open` : 'Paused'}</b>
+    <span class="label">Check location every</span><div class="wraprow">${[15, 30, 60, 120, 300].map(x => chip(fmtInt(x), s.checkIntervalSec === x, `int:${x}`)).join('')}</div>
+    ${'wakeLock' in navigator ? `<label class="check"><input type="checkbox" data-act="wake" ${s.wake ? 'checked' : ''}> Keep screen awake while WorkPin is open</label><p class="hint">Stops the phone from sleeping, so checks keep running. Uses more battery.</p>` : ''}
+    <button class="btn out" data-act="${watchId != null ? 'pause' : 'resume'}">${watchId != null ? 'Pause tracking' : 'Turn tracking on'}</button></div>
+  <div class="sec">Notifications</div><div class="card"><p class="sub">Message when you arrive at or leave the office (while WorkPin is open).</p>
+    ${notifState() === 'granted' ? `<div class="wraprow" style="margin-top:8px">${chip('Show', s.notify, 'notif:1')}${chip('Hide', !s.notify, 'notif:0')}</div>` :
+      notifState() === 'unsupported' ? '<p class="hint">This browser does not support notifications.</p>' :
+      notifState() === 'denied' ? '<p class="hint">Blocked for this site. Allow notifications in your browser\'s site settings.</p>' : '<button class="btn out" data-act="askNotif">Allow notifications</button>'}</div>
+  <div class="sec">Backup</div><div class="card"><p class="sub">Your data lives only in this browser. Download a backup to keep it safe or move it to another device.</p>
+    <div class="row"><button class="btn out grow" data-act="backup">Download backup</button><button class="btn out grow" data-act="import">Restore backup</button></div></div>
+  <div class="sec">Terms &amp; privacy</div><button class="btn out" data-act="terms">${showTerms ? 'Hide terms' : 'View terms & what is tracked'}</button>${showTerms ? `<div style="margin-top:12px">${termsHTML()}</div>` : ''}
+  <div class="sec">Data</div><button class="btn danger" data-act="erase">Erase all data</button>
+  <p class="hint" style="margin-top:16px">Want automatic tracking even when closed? Use the WorkPin Android app: <a href="https://github.com/FS-Tamim/office-time-tracker/releases/latest/download/WorkPin.apk">download APK</a>.</p>`;
+}
+
+function render() {
+  applyTheme();
+  const scroll = window.scrollY;
+  if (!st.termsAccepted) view = 'terms';
+  else if (geoState !== 'granted' && !st.office) view = 'perms';
+  else if (!st.office || editingOffice) view = 'setup';
+  else view = tab;
+  app.innerHTML = { terms: vTerms, perms: vPerms, setup: vSetup, today: vToday, reports: vReports, settings: vSettings }[view]();
+  const main = ['today', 'reports', 'settings'].includes(view);
+  $('#nav').hidden = !main;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  $('#hsub').textContent = st.office && main ? st.office.name : 'Office time tracker';
+  const s = openS(), t = sod(Date.now());
+  document.title = st.office ? `${s ? '● ' : ''}${dur(overlap(t, addDays(t, 1)))} · WorkPin` : 'WorkPin';
+  if (main) window.scrollTo(0, scroll);
+  const ag = $('#agree'); if (ag) ag.onchange = () => { $('#agreeBtn').disabled = !ag.checked; };
+}
+function captureDraft() {
+  if (!setupDraft || !$('#fName')) return;
+  setupDraft.name = $('#fName').value; setupDraft.lat = $('#fLat').value; setupDraft.lng = $('#fLng').value; setupDraft.radius = $('#fRad').value;
+}
+const set = patch => { st.settings = { ...st.settings, ...patch }; save(); render(); };
+
+// ------------------------------------------------------------------ actions
+const actions = {
+  agree: () => { st.termsAccepted = Date.now(); save(); render(); },
+  askLoc: async () => { await askLocation(); render(); },
+  askNotif: async () => { try { await Notification.requestPermission(); } catch (e) {} render(); },
+  permsDone: () => render(),
+  reload: () => location.reload(),
+  useHere: async () => {
+    captureDraft(); toast('Getting your location…');
+    const p = await askLocation();
+    if (!p) { toast('Could not get your location'); render(); return; }
+    setupDraft.lat = p.coords.latitude.toFixed(6); setupDraft.lng = p.coords.longitude.toFixed(6); setupDraft.acc = Math.round(p.coords.accuracy);
+    render();
+  },
+  saveOffice: () => {
+    captureDraft();
+    const d = setupDraft, parts = d.lat.split(',');
+    if (parts.length === 2) { d.lat = parts[0].trim(); d.lng = parts[1].trim(); }
+    const lat = parseFloat(d.lat), lng = parseFloat(d.lng), r = parseInt(d.radius, 10);
+    if (!d.name.trim()) return toast('Enter an office name');
+    if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return toast('Set the office location first');
+    if (!(r >= 20 && r <= 2000)) return toast('Distance must be 20–2000 m');
+    st.office = { name: d.name.trim(), latitude: lat, longitude: lng, radius: r };
+    st.settings.workDays = d.workDays; st.settings.dailyTarget = d.daily;
+    save(); editingOffice = false; setupDraft = null; tab = 'today';
+    startTracking(); render(); toast('Tracking started');
+  },
+  cancelSetup: () => { editingOffice = false; setupDraft = null; render(); },
+  checkNow: () => { checkNow(); toast('Checking location…'); },
+  manualIn: () => { enter(Date.now(), 'manual'); save(); render(); },
+  manualOut: () => { exit(Date.now(), true); save(); render(); },
+  pause: () => { stopTracking(); render(); },
+  resume: () => { startTracking(); render(); },
+  editOffice: () => { editingOffice = true; setupDraft = null; window.scrollTo(0, 0); render(); },
+  saveRad: () => { const r = parseInt($('#rad').value, 10); if (!(r >= 20 && r <= 2000)) return toast('Distance must be 20–2000 m');
+    st.office.radius = r; save(); checkNow(); render(); toast(`Distance limit is now ${r} m`); },
+  autoW: () => set({ weeklyTarget: null }), autoM: () => set({ monthlyTarget: null }),
+  terms: () => { showTerms = !showTerms; render(); },
+  copyReport: async () => { try { await navigator.clipboard.writeText(textReport()); toast('Report copied'); } catch (e) { toast('Copy not allowed here'); } },
+  csv: () => download(`workpin-sessions-${isoDay(Date.now())}.csv`, csv(), 'text/csv'),
+  backup: () => download(`workpin-backup-${isoDay(Date.now())}.json`, JSON.stringify(st, null, 1), 'application/json'),
+  import: () => $('#importFile').click(),
+  erase: () => { if (!confirmTwice()) return; stopTracking(); st = blank(); save(); tab = 'today'; render(); toast('All data erased'); },
+};
+let eraseArmed = 0;
+function confirmTwice() { if (Date.now() - eraseArmed < 4000) return true; eraseArmed = Date.now(); toast('Tap "Erase all data" again to confirm'); return false; }
+function paramAction(act) {
+  const [k, v] = act.split(':'), s = S();
+  if (k === 'del') { const i = st.sessions.findIndex(x => x.id === v); if (i >= 0) { st.sessions.splice(i, 1); save(); render(); toast('Session deleted'); } return true; }
+  if (k === 'rm') { reportMode = v; render(); return true; }
+  if (k === 'theme') { set({ theme: v }); return true; }
+  if (k === 'ws') { set({ weekStartsOn: +v }); return true; }
+  if (k === 'int') { set({ checkIntervalSec: +v }); if (watchId != null) startTracking(); render(); return true; }
+  if (k === 'notif') { set({ notify: v === '1' }); return true; }
+  if (k === 'wday' || k === 'sday') {
+    const arr = k === 'wday' ? [...s.workDays] : setupDraft.workDays, d = +v, i = arr.indexOf(d);
+    if (i >= 0) { if (arr.length === 1) return toast('Keep at least one working day'), true; arr.splice(i, 1); } else { arr.push(d); arr.sort(); }
+    if (k === 'wday') set({ workDays: arr }); else { captureDraft(); render(); }
+    return true;
+  }
+  const step = (val, delta, lo, hi) => Math.min(hi, Math.max(lo, val + delta));
+  if (k === 'sdaily') { captureDraft(); setupDraft.daily = step(setupDraft.daily, v === '+' ? .5 : -.5, .5, 16); render(); return true; }
+  if (k === 'tdaily') { set({ dailyTarget: step(s.dailyTarget, v === '+' ? .5 : -.5, .5, 16) }); return true; }
+  if (k === 'tweekly') { const cur = s.weeklyTarget != null ? s.weeklyTarget : s.dailyTarget * s.workDays.length; set({ weeklyTarget: step(cur, v === '+' ? 1 : -1, 1, 100) }); return true; }
+  if (k === 'tmonthly') { const cur = s.monthlyTarget != null ? s.monthlyTarget : s.dailyTarget * countWork(som(Date.now()), addMonths(som(Date.now()), 1)); set({ monthlyTarget: step(Math.round(cur), v === '+' ? 5 : -5, 5, 400) }); return true; }
+  return false;
+}
+document.addEventListener('click', e => {
+  const n = e.target.closest('[data-tab]'); if (n) { tab = n.dataset.tab; window.scrollTo(0, 0); render(); return; }
+  const b = e.target.closest('[data-act]'); if (!b || b.type === 'checkbox') return;
+  const act = b.dataset.act; if (actions[act]) actions[act](); else paramAction(act);
+});
+document.addEventListener('input', e => { if (setupDraft && ['fName','fLat','fLng','fRad'].includes(e.target.id)) captureDraft(); });
+document.addEventListener('change', e => { if (e.target.dataset && e.target.dataset.act === 'wake') { set({ wake: e.target.checked }); keepAwake(e.target.checked); } });
+$('#importFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { const data = JSON.parse(await f.text()); if (!Array.isArray(data.sessions)) throw 0;
+    st = { ...blank(), ...data, settings: { ...DEF, ...(data.settings || {}) } }; save(); startTracking(); render(); toast('Backup restored');
+  } catch (err) { toast('That file is not a WorkPin backup'); }
+  e.target.value = '';
+});
+
+// ------------------------------------------------------------------ export
+function download(name, text, type) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+function csv() {
+  const now = Date.now();
+  return ['date,arrived,left,duration_minutes,source', ...st.sessions.map(s => [isoDay(s.start), tm(s.start), s.end == null ? 'still in office' : tm(s.end),
+    Math.round(((s.end == null ? now : s.end) - s.start) / MIN), s.source || 'auto'].join(','))].join('\n');
+}
+function textReport() {
+  const now = Date.now(), pct = (ms, t) => t > 0 ? ` (${Math.round(ms / t * 100)}%)` : '', keep = reportMode, out = [];
+  out.push(`WorkPin office time report — ${st.office.name}`, `Generated ${dayLbl(now)} ${tm(now)}`, `Working days: ${[...S().workDays].sort().map(d => DAYS[d]).join(', ')}`, '');
+  for (const [mode, title] of [['daily', 'Last 7 days:'], ['weekly', 'Last 6 weeks:'], ['monthly', 'Last 6 months:']]) {
+    reportMode = mode; out.push(title);
+    reportData(now).forEach(d => out.push(`  ${d.title}: ${dur(d.ms)}${d.off ? ' (day off)' : ` / ${dur(d.target)}${pct(d.ms, d.target)}`}${d.extra ? `, ${d.extra}` : ''}`));
+    out.push('');
+  }
+  reportMode = keep; return out.join('\n');
+}
+
+// ------------------------------------------------------------------ start
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') { if (S().wake) keepAwake(true); checkNow(); render(); }
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+setInterval(() => { if (['today', 'reports'].includes(view)) render(); else document.title = document.title; }, 30000);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+(async () => {
+  await geoPermission();
+  render();
+  if (st.office && st.termsAccepted) { startTracking(); if (S().wake) keepAwake(true); }
+})();
+}
+</script>
+</body>
+</html>
