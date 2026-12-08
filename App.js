@@ -219,7 +219,7 @@ export default function App() {
     content = (
       <SafeAreaView style={S.screen}>
         <View style={S.header}>
-          <Text style={S.headerTitle}>Office Time</Text>
+          <Text style={S.headerTitle}>WorkPin</Text>
           <Text style={S.headerSub}>{office.name}</Text>
         </View>
 
@@ -391,7 +391,7 @@ function SetupScreen({ existing, settings, onSaved, onCancel }) {
   return (
     <SafeAreaView style={S.screen}>
       <ScrollView contentContainerStyle={S.body}>
-        <Text style={S.bigTitle}>{existing ? 'Change office' : 'Set up your office'}</Text>
+        <Text style={S.bigTitle}>{existing ? 'Change office' : 'Welcome to WorkPin'}</Text>
         <Text style={S.sub}>
           The app checks your location automatically and counts the time your phone is inside the office area.
         </Text>

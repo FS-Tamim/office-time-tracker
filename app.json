@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "Office Time Tracker",
+    "name": "WorkPin",
     "slug": "office-time-tracker",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -26,7 +26,12 @@
         "FOREGROUND_SERVICE_LOCATION",
         "POST_NOTIFICATIONS"
       ],
-      "versionCode": 3
+      "versionCode": 4,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundImage": "./assets/adaptive-bg.png",
+        "backgroundColor": "#1E40AF"
+      }
     },
     "plugins": [
       [
@@ -42,9 +47,11 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/notification-icon.png",
           "color": "#2563EB"
         }
       ]
-    ]
+    ],
+    "icon": "./assets/icon.png"
   }
 }

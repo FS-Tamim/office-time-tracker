@@ -38,17 +38,17 @@ jobs:
         run: ./gradlew assembleRelease --no-daemon || (sleep 90 && ./gradlew assembleRelease --no-daemon)
 
       - name: Rename APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk OfficeTimeTracker.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk WorkPin.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: OfficeTimeTracker-apk
-          path: OfficeTimeTracker.apk
+          name: WorkPin-apk
+          path: WorkPin.apk
 
       - name: Publish download link (GitHub Release)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Office Time Tracker (build ${{ github.run_number }})
-          body: Download OfficeTimeTracker.apk below and install it on an Android phone.
-          files: OfficeTimeTracker.apk
+          name: WorkPin (build ${{ github.run_number }})
+          body: Download WorkPin.apk below and install it on an Android phone.
+          files: WorkPin.apk

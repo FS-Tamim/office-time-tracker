@@ -1,4 +1,4 @@
-# Office Time Tracker
+# WorkPin — automatic office time tracker
 
 A phone app (Android and iPhone) that counts how long you stay at your office, using the phone's location in the background. It shows daily and weekly reports. Anyone can install it and set up **their own** office, and each person's data stays on their own phone.
 

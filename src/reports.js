@@ -166,7 +166,7 @@ const pct = (ms, target) => (target > 0 ? ` (${Math.round((ms / target) * 100)}%
 
 export function buildTextReport(sessions, settings, officeName, now = Date.now()) {
   const lines = [
-    `Office time report — ${officeName}`,
+    `WorkPin office time report — ${officeName}`,
     `Generated ${fmtDay(now)} ${fmtTime(now)}`,
     `Working days: ${settings.workDays.slice().sort().map((d) => DAYS[d]).join(', ')}`,
     '',

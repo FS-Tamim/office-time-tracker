@@ -136,7 +136,7 @@ export async function startTracking(office) {
     activityType: Location.ActivityType.Other,
     showsBackgroundLocationIndicator: false,
     foregroundService: {
-      notificationTitle: 'Office Time Tracker',
+      notificationTitle: 'WorkPin',
       notificationBody: 'Checking automatically whether you are at the office',
       notificationColor: '#2563EB',
     },
