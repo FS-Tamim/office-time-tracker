@@ -1,0 +1,15 @@
+{
+  "name": "office-time-tracker",
+  "version": "1.0.0",
+  "main": "index.js",
+  "private": true,
+  "scripts": {
+    "setup": "npx expo install react react-native expo-location expo-task-manager expo-status-bar @react-native-async-storage/async-storage",
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios"
+  },
+  "dependencies": {
+    "expo": "~54.0.0"
+  }
+}

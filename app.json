@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "Office Time Tracker",
+    "slug": "office-time-tracker",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "com.officetime.tracker",
+      "supportsTablet": false,
+      "infoPlist": {
+        "UIBackgroundModes": ["location"],
+        "NSLocationWhenInUseUsageDescription": "Used to check whether you are at your office.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Used in the background to record when you arrive at and leave your office, so your working hours are counted automatically."
+      }
+    },
+    "android": {
+      "package": "com.officetime.tracker",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Used in the background to record when you arrive at and leave your office, so your working hours are counted automatically.",
+          "locationWhenInUsePermission": "Used to check whether you are at your office.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isIosBackgroundLocationEnabled": true
+        }
+      ]
+    ]
+  }
+}
