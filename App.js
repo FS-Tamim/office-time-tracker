@@ -104,7 +104,6 @@ const useTheme = () => useContext(ThemeCtx);
 
 const MIN_RADIUS = 20;
 const MAX_RADIUS = 2000;
-const RADIUS_PRESETS = [30, 40, 50, 60, 80, 100, 150, 250];
 
 const fmtInterval = (sec) => (sec < 60 ? `${sec} sec` : sec === 60 ? '1 min' : `${sec / 60} min`);
 
@@ -438,12 +437,7 @@ function SetupScreen({ existing, settings, onSaved, onCancel }) {
             />
             <Text style={[S.listMain, { width: 60 }]}>metres</Text>
           </View>
-          <View style={S.wrapRow}>
-            {RADIUS_PRESETS.map((r) => (
-              <Chip key={r} label={`${r} m`} active={radius === r} onPress={() => setRadiusText(String(r))} />
-            ))}
-          </View>
-          <Text style={S.hint}>Type any distance from {MIN_RADIUS} m to {MAX_RADIUS} m. Indoors, phone GPS can be off by 20–50 m, so very small limits (under 40 m) may sometimes miss you.</Text>
+          <Text style={S.hint}>Enter any distance from {MIN_RADIUS} m to {MAX_RADIUS} m.</Text>
         </View>
 
         <View style={S.card}>
@@ -694,13 +688,7 @@ function SettingsScreen({ office, settings, now, tracking, perm, onChangeOffice,
         <Text style={S.sub}>
           {office.latitude.toFixed(5)}, {office.longitude.toFixed(5)}
         </Text>
-        <Text style={S.label}>Distance limit</Text>
-        <Stepper
-          value={`${office.radius} m`}
-          onMinus={() => onRadius(Math.max(MIN_RADIUS, office.radius - 10))}
-          onPlus={() => onRadius(Math.min(MAX_RADIUS, office.radius + 10))}
-        />
-        <Text style={S.hint}>Changes by 10 m. To type an exact distance, use "Change office location".</Text>
+        <RadiusEditor value={office.radius} onSave={onRadius} />
         <Btn title="Change office location" variant="outline" onPress={onChangeOffice} />
       </View>
 
@@ -787,6 +775,39 @@ function SettingsScreen({ office, settings, now, tracking, perm, onChangeOffice,
 }
 
 // ---------------------------------------------------------------- Small UI pieces
+function RadiusEditor({ value, onSave }) {
+  const { C, S } = useTheme();
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const n = parseInt(text, 10);
+  const changed = n !== value;
+  const save = () => {
+    if (!(n >= MIN_RADIUS && n <= MAX_RADIUS)) {
+      return Alert.alert('Check the distance limit', `Enter a distance between ${MIN_RADIUS} m and ${MAX_RADIUS} m.`);
+    }
+    onSave(n);
+    Alert.alert('Saved', `Distance limit is now ${n} m.`);
+  };
+  return (
+    <>
+      <Text style={S.label}>Distance limit (metres)</Text>
+      <View style={[S.row, { alignItems: 'center' }]}>
+        <TextInput
+          style={[S.input, S.flex, { marginTop: 0 }]}
+          value={text}
+          onChangeText={(v) => setText(v.replace(/[^0-9]/g, ''))}
+          keyboardType="number-pad"
+          maxLength={4}
+          placeholder="Distance"
+          placeholderTextColor={C.sub}
+        />
+        <Btn title="Save" onPress={save} disabled={!changed} style={{ marginTop: 0, width: 90 }} />
+      </View>
+      <Text style={S.hint}>You count as "in office" within this distance of the office location.</Text>
+    </>
+  );
+}
+
 function DayPicker({ value, onChange, weekStartsOn }) {
   const { S } = useTheme();
   const toggle = (d) => {
