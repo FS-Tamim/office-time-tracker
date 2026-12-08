@@ -2,14 +2,16 @@
   "expo": {
     "name": "Office Time Tracker",
     "slug": "office-time-tracker",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.officetime.tracker",
       "supportsTablet": false,
       "infoPlist": {
-        "UIBackgroundModes": ["location"],
+        "UIBackgroundModes": [
+          "location"
+        ],
         "NSLocationWhenInUseUsageDescription": "Used to check whether you are at your office.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "Used in the background to record when you arrive at and leave your office, so your working hours are counted automatically."
       }
@@ -19,8 +21,12 @@
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
-        "ACCESS_BACKGROUND_LOCATION"
-      ]
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION",
+        "POST_NOTIFICATIONS"
+      ],
+      "versionCode": 2
     },
     "plugins": [
       [
@@ -29,7 +35,14 @@
           "locationAlwaysAndWhenInUsePermission": "Used in the background to record when you arrive at and leave your office, so your working hours are counted automatically.",
           "locationWhenInUsePermission": "Used to check whether you are at your office.",
           "isAndroidBackgroundLocationEnabled": true,
-          "isIosBackgroundLocationEnabled": true
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#2563EB"
         }
       ]
     ]

@@ -4,6 +4,7 @@ const KEYS = {
   office: 'ot.office',
   sessions: 'ot.sessions',
   settings: 'ot.settings',
+  lastCheck: 'ot.lastCheck',
 };
 
 // If you step out and come back within this gap, it counts as one session
@@ -12,7 +13,17 @@ const MERGE_GAP_MS = 5 * 60 * 1000;
 // Sessions shorter than this are discarded as noise.
 const MIN_SESSION_MS = 60 * 1000;
 
-const DEFAULT_SETTINGS = { targetHours: 8, weekStartsOn: 0 }; // 0 = Sunday
+// weeklyTarget / monthlyTarget = null means "Auto" (worked out from the daily
+// target and the working days).
+export const DEFAULT_SETTINGS = {
+  workDays: [0, 1, 2, 3, 4], // Sun–Thu
+  dailyTarget: 8,
+  weeklyTarget: null,
+  monthlyTarget: null,
+  weekStartsOn: 0, // Sunday
+  theme: 'system', // 'system' | 'light' | 'dark'
+  showNotification: true, // today & this week in the notification bar
+};
 
 async function readJSON(key, fallback) {
   try {
@@ -30,12 +41,21 @@ export const getSessions = () => readJSON(KEYS.sessions, []);
 export const saveSessions = (s) => AsyncStorage.setItem(KEYS.sessions, JSON.stringify(s));
 
 export async function getSettings() {
-  return { ...DEFAULT_SETTINGS, ...(await readJSON(KEYS.settings, {})) };
+  const saved = await readJSON(KEYS.settings, {});
+  // Version 1.0 stored the daily target as `targetHours`.
+  if (saved.dailyTarget == null && saved.targetHours != null) saved.dailyTarget = saved.targetHours;
+  delete saved.targetHours;
+  const s = { ...DEFAULT_SETTINGS, ...saved };
+  if (!Array.isArray(s.workDays) || s.workDays.length === 0) s.workDays = DEFAULT_SETTINGS.workDays;
+  return s;
 }
 export const saveSettings = (s) => AsyncStorage.setItem(KEYS.settings, JSON.stringify(s));
 
+export const getLastCheck = () => readJSON(KEYS.lastCheck, null);
+export const saveLastCheck = (c) => AsyncStorage.setItem(KEYS.lastCheck, JSON.stringify(c));
+
 export async function clearAll() {
-  await AsyncStorage.multiRemove([KEYS.office, KEYS.sessions, KEYS.settings]);
+  await AsyncStorage.multiRemove(Object.values(KEYS));
 }
 
 // Called when the user arrives at the office (automatic or manual).

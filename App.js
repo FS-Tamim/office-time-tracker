@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   AppState,
@@ -11,11 +11,14 @@ import {
   Text,
   TextInput,
   View,
+  useColorScheme,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import {
+  DEFAULT_SETTINGS,
   clearAll,
   deleteSession,
+  getLastCheck,
   getOffice,
   getSessions,
   getSettings,
@@ -33,22 +36,35 @@ import {
   startTracking,
   stopTracking,
 } from './src/tracking';
+import { clearStatusNotification, setupNotifications, updateStatusNotification } from './src/notify';
 import {
   DAY_NAMES,
+  MONTH_NAMES,
+  addDays,
+  addMonths,
   buildCSV,
   buildTextReport,
+  dailyTargetMs,
   dailyTotals,
   fmtDay,
   fmtDuration,
+  fmtHours,
+  fmtMonth,
   fmtTime,
+  isWorkDay,
+  monthlyTargetMs,
+  monthlyTotals,
   overlapMs,
   sessionsForDay,
   startOfDay,
-  addDays,
+  startOfMonth,
+  startOfWeek,
+  weeklyTargetMs,
   weeklyTotals,
 } from './src/reports';
 
-const C = {
+// ---------------------------------------------------------------- Themes (day / night)
+const LIGHT = {
   bg: '#F4F6F8',
   card: '#FFFFFF',
   text: '#1B2430',
@@ -57,57 +73,90 @@ const C = {
   green: '#16A34A',
   greenBg: '#DCFCE7',
   grey: '#E5E7EB',
+  line: '#F1F2F4',
+  input: '#FAFAFA',
+  off: '#CBD5E1',
   red: '#DC2626',
   amberBg: '#FEF3C7',
   amber: '#92400E',
 };
+const DARK = {
+  bg: '#0F141A',
+  card: '#1A212B',
+  text: '#E6EAF0',
+  sub: '#9AA4B2',
+  primary: '#3B82F6',
+  green: '#22C55E',
+  greenBg: '#12301F',
+  grey: '#2A3340',
+  line: '#232B36',
+  input: '#11171E',
+  off: '#475569',
+  red: '#EF4444',
+  amberBg: '#3A2E12',
+  amber: '#FCD34D',
+};
+
+const ThemeCtx = createContext({ C: LIGHT, S: null, dark: false });
+const useTheme = () => useContext(ThemeCtx);
+
+// Display order of weekdays, starting from the user's chosen first day.
+const orderedDays = (weekStartsOn) => [0, 1, 2, 3, 4, 5, 6].map((i) => (i + weekStartsOn) % 7);
 
 // ---------------------------------------------------------------- App root
 export default function App() {
+  const system = useColorScheme();
   const [loaded, setLoaded] = useState(false);
   const [office, setOffice] = useState(null);
   const [sessions, setSessions] = useState([]);
-  const [settings, setSettings] = useState({ targetHours: 8, weekStartsOn: 0 });
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [tracking, setTracking] = useState(false);
   const [perm, setPerm] = useState({ foreground: false, background: false });
+  const [lastCheck, setLastCheck] = useState(null);
   const [tab, setTab] = useState('today');
   const [editingOffice, setEditingOffice] = useState(false);
-  const [lastCheck, setLastCheck] = useState(null);
   const [now, setNow] = useState(Date.now());
 
+  const themeMode = settings.theme || 'system';
+  const dark = themeMode === 'dark' || (themeMode === 'system' && system === 'dark');
+  const theme = useMemo(() => {
+    const C = dark ? DARK : LIGHT;
+    return { C, S: makeStyles(C), dark };
+  }, [dark]);
+  const { C, S } = theme;
+
   const reload = useCallback(async () => {
-    const [o, s, st, tr, p] = await Promise.all([
+    const [o, s, st, tr, p, lc] = await Promise.all([
       getOffice(),
       getSessions(),
       getSettings(),
       isTracking(),
       getPermissionState(),
+      getLastCheck(),
     ]);
     setOffice(o);
     setSessions(s);
     setSettings(st);
     setTracking(tr);
     setPerm(p);
+    setLastCheck(lc);
     setNow(Date.now());
     setLoaded(true);
     return o;
   }, []);
 
-  const verifyLocation = useCallback(
-    async (o) => {
-      if (!o) return;
-      try {
-        const res = await checkNow(o);
-        setLastCheck({ ...res, at: Date.now() });
-      } catch (e) {
-        setLastCheck({ error: e.message, at: Date.now() });
-      }
-      setSessions(await getSessions());
-    },
-    []
-  );
+  const verifyLocation = useCallback(async (o) => {
+    if (!o) return;
+    try {
+      setLastCheck(await checkNow(o));
+    } catch (e) {
+      setLastCheck({ error: e.message, at: Date.now() });
+    }
+    setSessions(await getSessions());
+    updateStatusNotification();
+  }, []);
 
-  // Initial load + re-check each time the app comes to the foreground.
+  // Initial load + automatic re-check each time the app comes to the foreground.
   useEffect(() => {
     reload().then(verifyLocation);
     const sub = AppState.addEventListener('change', (state) => {
@@ -122,125 +171,138 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
-  if (!loaded) return <SafeAreaView style={styles.screen} />;
+  const changeSettings = async (s) => {
+    await saveSettings(s);
+    setSettings(s);
+    updateStatusNotification();
+  };
 
-  if (!office || editingOffice) {
-    return (
+  const refreshSessions = async (list) => {
+    setSessions(list);
+    updateStatusNotification();
+  };
+
+  let content;
+  if (!loaded) {
+    content = <SafeAreaView style={S.screen} />;
+  } else if (!office || editingOffice) {
+    content = (
       <SetupScreen
         existing={office}
+        settings={settings}
         onCancel={office ? () => setEditingOffice(false) : null}
-        onSaved={async (o) => {
+        onSaved={async () => {
           setEditingOffice(false);
           const fresh = await reload();
-          verifyLocation(fresh || o);
+          verifyLocation(fresh);
         }}
       />
     );
-  }
+  } else {
+    const common = { office, sessions, settings, now, tracking, perm };
+    content = (
+      <SafeAreaView style={S.screen}>
+        <View style={S.header}>
+          <Text style={S.headerTitle}>Office Time</Text>
+          <Text style={S.headerSub}>{office.name}</Text>
+        </View>
 
-  const common = { office, sessions, settings, now, tracking, perm };
-
-  return (
-    <SafeAreaView style={styles.screen}>
-      <StatusBar style="dark" />
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Office Time</Text>
-        <Text style={styles.headerSub}>{office.name}</Text>
-      </View>
-
-      <ScrollView contentContainerStyle={styles.body}>
-        {tab === 'today' && (
-          <TodayScreen
-            {...common}
-            lastCheck={lastCheck}
-            onCheck={() => verifyLocation(office)}
-            onManualIn={async () => setSessions(await markEnter(Date.now(), 'manual'))}
-            onManualOut={async () => setSessions(await markExit(Date.now()))}
-            onDelete={(id) =>
-              Alert.alert('Delete this session?', 'It will be removed from your reports.', [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Delete',
-                  style: 'destructive',
-                  onPress: async () => setSessions(await deleteSession(id)),
-                },
-              ])
-            }
-            onFix={async () => {
-              const r = await requestPermissions();
-              if (r.ok) {
-                await startTracking(office);
-              } else {
-                Alert.alert(
-                  'Location permission needed',
-                  'Please allow location "All the time" (Android) or "Always" (iPhone) in Settings so the app can count your hours when it is closed.',
-                  [
-                    { text: 'Later', style: 'cancel' },
-                    { text: 'Open Settings', onPress: () => Linking.openSettings() },
-                  ]
-                );
+        <ScrollView contentContainerStyle={S.body}>
+          {tab === 'today' && (
+            <TodayScreen
+              {...common}
+              lastCheck={lastCheck}
+              onCheck={() => verifyLocation(office)}
+              onManualIn={async () => refreshSessions(await markEnter(Date.now(), 'manual'))}
+              onManualOut={async () => refreshSessions(await markExit(Date.now()))}
+              onDelete={(id) =>
+                Alert.alert('Delete this session?', 'It will be removed from your reports.', [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Delete', style: 'destructive', onPress: async () => refreshSessions(await deleteSession(id)) },
+                ])
               }
-              reload();
-            }}
-          />
-        )}
-        {tab === 'reports' && <ReportsScreen {...common} />}
-        {tab === 'settings' && (
-          <SettingsScreen
-            {...common}
-            onChangeOffice={() => setEditingOffice(true)}
-            onSettings={async (s) => {
-              await saveSettings(s);
-              setSettings(s);
-            }}
-            onToggleTracking={async () => {
-              if (tracking) await stopTracking();
-              else {
+              onFix={async () => {
                 const r = await requestPermissions();
                 if (r.ok) await startTracking(office);
-                else Linking.openSettings();
-              }
-              reload();
-            }}
-            onClear={() =>
-              Alert.alert('Erase everything?', 'This deletes your office and all recorded hours on this phone.', [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Erase',
-                  style: 'destructive',
-                  onPress: async () => {
-                    await stopTracking();
-                    await clearAll();
-                    reload();
+                else
+                  Alert.alert(
+                    'Location permission needed',
+                    'Please allow location "All the time" (Android) or "Always" (iPhone) so the app can check your location automatically.',
+                    [
+                      { text: 'Later', style: 'cancel' },
+                      { text: 'Open Settings', onPress: () => Linking.openSettings() },
+                    ]
+                  );
+                reload();
+              }}
+            />
+          )}
+          {tab === 'reports' && <ReportsScreen {...common} />}
+          {tab === 'settings' && (
+            <SettingsScreen
+              {...common}
+              onChangeOffice={() => setEditingOffice(true)}
+              onSettings={changeSettings}
+              onToggleTracking={async () => {
+                if (tracking) await stopTracking();
+                else {
+                  const r = await requestPermissions();
+                  if (r.ok) await startTracking(office);
+                  else Linking.openSettings();
+                }
+                reload();
+              }}
+              onClear={() =>
+                Alert.alert('Erase everything?', 'This deletes your office, settings and all recorded hours on this phone.', [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Erase',
+                    style: 'destructive',
+                    onPress: async () => {
+                      await stopTracking();
+                      await clearStatusNotification();
+                      await clearAll();
+                      reload();
+                    },
                   },
-                },
-              ])
-            }
-          />
-        )}
-      </ScrollView>
+                ])
+              }
+            />
+          )}
+        </ScrollView>
 
-      <View style={styles.tabBar}>
-        {[
-          ['today', 'Today'],
-          ['reports', 'Reports'],
-          ['settings', 'Settings'],
-        ].map(([key, label]) => (
-          <Pressable key={key} style={styles.tabBtn} onPress={() => setTab(key)}>
-            <Text style={[styles.tabText, tab === key && styles.tabTextActive]}>{label}</Text>
-          </Pressable>
-        ))}
-      </View>
-    </SafeAreaView>
+        <View style={S.tabBar}>
+          {[
+            ['today', 'Today'],
+            ['reports', 'Reports'],
+            ['settings', 'Settings'],
+          ].map(([key, label]) => (
+            <Pressable key={key} style={S.tabBtn} onPress={() => setTab(key)}>
+              <Text style={[S.tabText, tab === key && { color: C.primary }]}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <ThemeCtx.Provider value={theme}>
+      <StatusBar style={dark ? 'light' : 'dark'} />
+      {content}
+    </ThemeCtx.Provider>
   );
 }
 
 // ---------------------------------------------------------------- Setup
-function SetupScreen({ existing, onSaved, onCancel }) {
+function SetupScreen({ existing, settings, onSaved, onCancel }) {
+  const { C, S } = useTheme();
   const [name, setName] = useState(existing ? existing.name : '');
   const [lat, setLat] = useState(existing ? String(existing.latitude) : '');
   const [lng, setLng] = useState(existing ? String(existing.longitude) : '');
   const [radius, setRadius] = useState(existing ? existing.radius : 150);
+  const [workDays, setWorkDays] = useState(settings.workDays);
+  const [daily, setDaily] = useState(settings.dailyTarget);
   const [busy, setBusy] = useState(false);
   const [accuracy, setAccuracy] = useState(null);
 
@@ -283,16 +345,19 @@ function SetupScreen({ existing, onSaved, onCancel }) {
     try {
       const office = { name: name.trim(), latitude, longitude, radius };
       await saveOffice(office);
+      await saveSettings({ ...settings, workDays, dailyTarget: daily });
       const r = await requestPermissions();
+      await setupNotifications();
       if (r.ok) {
         await startTracking(office);
       } else {
         Alert.alert(
           'Background location is off',
-          'Your office is saved, but hours will only be counted while the app is open. Choose "Allow all the time" / "Always" in Settings to track automatically.',
+          'Your office is saved, but hours will only be counted while the app is open. Choose "Allow all the time" / "Always" in Settings so the location is checked automatically.',
           [{ text: 'OK' }, { text: 'Open Settings', onPress: () => Linking.openSettings() }]
         );
       }
+      await updateStatusNotification();
       onSaved(office);
     } catch (e) {
       Alert.alert('Could not start tracking', e.message);
@@ -302,34 +367,45 @@ function SetupScreen({ existing, onSaved, onCancel }) {
   };
 
   return (
-    <SafeAreaView style={styles.screen}>
-      <StatusBar style="dark" />
-      <ScrollView contentContainerStyle={styles.body}>
-        <Text style={styles.bigTitle}>{existing ? 'Change office' : 'Set up your office'}</Text>
-        <Text style={styles.sub}>
-          The app records time automatically whenever your phone is inside the office area.
+    <SafeAreaView style={S.screen}>
+      <ScrollView contentContainerStyle={S.body}>
+        <Text style={S.bigTitle}>{existing ? 'Change office' : 'Set up your office'}</Text>
+        <Text style={S.sub}>
+          The app checks your location automatically and counts the time your phone is inside the office area.
         </Text>
 
-        <View style={styles.card}>
-          <Text style={styles.label}>Office name</Text>
-          <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="e.g. UAP Campus" />
+        <View style={S.card}>
+          <Text style={S.label}>Office name</Text>
+          <TextInput style={S.input} value={name} onChangeText={setName} placeholder="e.g. UAP Campus" placeholderTextColor={C.sub} />
 
-          <Text style={styles.label}>Office location</Text>
+          <Text style={S.label}>Office location</Text>
           <Btn title={busy ? 'Getting location…' : '📍 Use my current location'} onPress={useHere} disabled={busy} />
-          {accuracy != null && <Text style={styles.hint}>GPS accuracy about ±{accuracy} m</Text>}
-          <Text style={styles.hint}>Not at the office now? Paste coordinates from Google Maps (long-press the building → copy).</Text>
-          <View style={styles.row}>
-            <TextInput style={[styles.input, styles.flex]} value={lat} onChangeText={onLatChange} placeholder="Latitude" keyboardType="numbers-and-punctuation" />
-            <TextInput style={[styles.input, styles.flex]} value={lng} onChangeText={setLng} placeholder="Longitude" keyboardType="numbers-and-punctuation" />
+          {accuracy != null && <Text style={S.hint}>GPS accuracy about ±{accuracy} m</Text>}
+          <Text style={S.hint}>Not at the office now? Paste coordinates from Google Maps (long-press the building → copy).</Text>
+          <View style={S.row}>
+            <TextInput style={[S.input, S.flex]} value={lat} onChangeText={onLatChange} placeholder="Latitude" placeholderTextColor={C.sub} keyboardType="numbers-and-punctuation" />
+            <TextInput style={[S.input, S.flex]} value={lng} onChangeText={setLng} placeholder="Longitude" placeholderTextColor={C.sub} keyboardType="numbers-and-punctuation" />
           </View>
 
-          <Text style={styles.label}>Office area radius</Text>
-          <View style={styles.row}>
+          <Text style={S.label}>Office area radius</Text>
+          <View style={S.wrapRow}>
             {[100, 150, 250, 400].map((r) => (
               <Chip key={r} label={`${r} m`} active={radius === r} onPress={() => setRadius(r)} />
             ))}
           </View>
-          <Text style={styles.hint}>150 m suits most buildings. Use a larger value for big campuses.</Text>
+          <Text style={S.hint}>150 m suits most buildings. Use a larger value for big campuses.</Text>
+        </View>
+
+        <View style={S.card}>
+          <Text style={S.label}>Working days</Text>
+          <DayPicker value={workDays} onChange={setWorkDays} weekStartsOn={settings.weekStartsOn} />
+          <Text style={S.label}>Daily target</Text>
+          <Stepper
+            value={fmtHours(daily)}
+            onMinus={() => setDaily(Math.max(0.5, daily - 0.5))}
+            onPlus={() => setDaily(Math.min(16, daily + 0.5))}
+          />
+          <Text style={S.hint}>Weekly and monthly targets can be set later in Settings.</Text>
         </View>
 
         <Btn title={busy ? 'Saving…' : 'Save and start tracking'} onPress={save} disabled={busy} />
@@ -341,72 +417,86 @@ function SetupScreen({ existing, onSaved, onCancel }) {
 
 // ---------------------------------------------------------------- Today
 function TodayScreen({ sessions, settings, now, tracking, perm, lastCheck, onCheck, onManualIn, onManualOut, onDelete, onFix }) {
+  const { C, S } = useTheme();
   const today = startOfDay(now);
+  const workDay = isWorkDay(today, settings);
   const todayMs = overlapMs(sessions, today, addDays(today, 1), now);
   const last = sessions[sessions.length - 1];
   const inside = last && last.end == null;
-  const targetMs = settings.targetHours * 3600000;
-  const pct = Math.min(1, todayMs / targetMs);
+  const dayTarget = dailyTargetMs(settings, today);
+
+  const week = startOfWeek(now, settings.weekStartsOn);
+  const weekMs = overlapMs(sessions, week, addDays(week, 7), now);
+  const month = startOfMonth(now);
+  const monthMs = overlapMs(sessions, month, addMonths(month, 1), now);
   const todays = sessionsForDay(sessions, today);
 
   return (
     <View>
       {(!tracking || !perm.background) && (
-        <Pressable style={styles.warn} onPress={onFix}>
-          <Text style={styles.warnText}>
-            ⚠️ Automatic tracking is off. Tap here and allow location “All the time” so hours are counted while the app is closed.
+        <Pressable style={S.warn} onPress={onFix}>
+          <Text style={S.warnText}>
+            ⚠️ Automatic location check is off. Tap here and allow location “All the time” so hours are counted while the app is closed.
           </Text>
         </Pressable>
       )}
 
-      <View style={[styles.card, { backgroundColor: inside ? C.greenBg : C.card }]}>
-        <Text style={[styles.status, { color: inside ? C.green : C.sub }]}>
-          {inside ? '● In office' : '○ Away from office'}
-        </Text>
-        {inside && <Text style={styles.sub}>since {fmtTime(last.start)}</Text>}
-        <Text style={styles.bigNumber}>{fmtDuration(todayMs)}</Text>
-        <Text style={styles.sub}>today · target {settings.targetHours}h</Text>
-        <View style={styles.progressTrack}>
-          <View style={[styles.progressFill, { width: `${pct * 100}%` }]} />
+      <View style={[S.card, inside && { backgroundColor: C.greenBg }]}>
+        <View style={S.spread}>
+          <Text style={[S.status, { color: inside ? C.green : C.sub }]}>
+            {inside ? '● In office' : '○ Away from office'}
+          </Text>
+          {!workDay && <Text style={S.offTag}>Day off</Text>}
         </View>
-        {todayMs < targetMs ? (
-          <Text style={styles.hint}>{fmtDuration(targetMs - todayMs)} left to reach your target</Text>
+        {inside && <Text style={S.sub}>since {fmtTime(last.start)}</Text>}
+        <Text style={S.bigNumber}>{fmtDuration(todayMs)}</Text>
+        {workDay ? (
+          <>
+            <Text style={S.sub}>today · target {fmtDuration(dayTarget)}</Text>
+            <Progress ms={todayMs} target={dayTarget} />
+          </>
         ) : (
-          <Text style={[styles.hint, { color: C.green }]}>Target reached ✓</Text>
+          <Text style={S.sub}>today · not a working day (time is still recorded)</Text>
         )}
       </View>
 
-      <View style={styles.row}>
-        <Btn style={styles.flex} title="Check location now" variant="outline" onPress={onCheck} />
+      <View style={S.card}>
+        <TargetLine label="This week" ms={weekMs} target={weeklyTargetMs(settings)} />
+        <View style={{ height: 14 }} />
+        <TargetLine label={`This month (${MONTH_NAMES[new Date(now).getMonth()]})`} ms={monthMs} target={monthlyTargetMs(settings, month)} />
+      </View>
+
+      <View style={S.row}>
+        <Btn style={S.flex} title="Check now" variant="outline" onPress={onCheck} />
         {inside ? (
-          <Btn style={styles.flex} title="Check out" variant="outline" onPress={onManualOut} />
+          <Btn style={S.flex} title="Check out" variant="outline" onPress={onManualOut} />
         ) : (
-          <Btn style={styles.flex} title="Check in manually" variant="outline" onPress={onManualIn} />
+          <Btn style={S.flex} title="Check in manually" variant="outline" onPress={onManualIn} />
         )}
       </View>
       {lastCheck && (
-        <Text style={styles.hint}>
+        <Text style={S.hint}>
           {lastCheck.error
             ? `Location check failed: ${lastCheck.error}`
-            : `Last check ${fmtTime(lastCheck.at)} — ${lastCheck.distance} m from office (±${lastCheck.accuracy} m)`}
+            : `Last location check ${fmtTime(lastCheck.at)} — ${lastCheck.distance} m from office (±${lastCheck.accuracy} m). Checked automatically every few minutes.`}
         </Text>
       )}
 
-      <Text style={styles.section}>Today's sessions</Text>
-      <View style={styles.card}>
-        {todays.length === 0 && <Text style={styles.sub}>No office time recorded yet today.</Text>}
+      <Text style={S.section}>Today's sessions</Text>
+      <View style={S.card}>
+        {todays.length === 0 && <Text style={S.sub}>No office time recorded yet today.</Text>}
         {todays.map((s) => (
-          <Pressable key={s.id} onLongPress={() => onDelete(s.id)} style={styles.listRow}>
-            <Text style={styles.listMain}>
+          <Pressable key={s.id} onLongPress={() => onDelete(s.id)} style={S.listRow}>
+            <Text style={S.listMain}>
               {fmtTime(s.start)} → {s.end == null ? 'now' : fmtTime(s.end)}
             </Text>
-            <Text style={styles.listSide}>
+            <Text style={S.listSide}>
               {fmtDuration((s.end == null ? now : s.end) - s.start)}
               {s.source === 'manual' ? ' ✎' : ''}
             </Text>
           </Pressable>
         ))}
-        {todays.length > 0 && <Text style={styles.hint}>Long-press a session to delete it.</Text>}
+        {todays.length > 0 && <Text style={S.hint}>Long-press a session to delete it.</Text>}
       </View>
     </View>
   );
@@ -414,31 +504,48 @@ function TodayScreen({ sessions, settings, now, tracking, perm, lastCheck, onChe
 
 // ---------------------------------------------------------------- Reports
 function ReportsScreen({ office, sessions, settings, now }) {
+  const { C, S } = useTheme();
   const [mode, setMode] = useState('daily');
-  const targetMs = settings.targetHours * 3600000;
 
-  const data =
-    mode === 'daily'
-      ? dailyTotals(sessions, 7, now).map((d) => ({
-          key: d.start,
-          label: DAY_NAMES[new Date(d.start).getDay()],
-          title: fmtDay(d.start),
-          ms: d.ms,
-          extra: '',
-        }))
-      : weeklyTotals(sessions, 6, settings.weekStartsOn, now).map((w) => ({
-          key: w.start,
-          label: `${new Date(w.start).getDate()}/${new Date(w.start).getMonth() + 1}`,
-          title: `Week of ${fmtDay(w.start)}`,
-          ms: w.ms,
-          extra: `${w.daysWorked} days`,
-        }));
+  let data;
+  if (mode === 'daily') {
+    data = dailyTotals(sessions, settings, 7, now).map((d) => ({
+      key: d.start,
+      label: DAY_NAMES[new Date(d.start).getDay()],
+      title: fmtDay(d.start),
+      ms: d.ms,
+      target: d.target,
+      off: !d.workDay,
+      extra: '',
+    }));
+  } else if (mode === 'weekly') {
+    data = weeklyTotals(sessions, settings, 6, now).map((w) => ({
+      key: w.start,
+      label: `${new Date(w.start).getDate()}/${new Date(w.start).getMonth() + 1}`,
+      title: `Week of ${fmtDay(w.start)}`,
+      ms: w.ms,
+      target: w.target,
+      off: false,
+      extra: `${w.daysWorked} days`,
+    }));
+  } else {
+    data = monthlyTotals(sessions, settings, 6, now).map((m) => ({
+      key: m.start,
+      label: MONTH_NAMES[new Date(m.start).getMonth()],
+      title: fmtMonth(m.start),
+      ms: m.ms,
+      target: m.target,
+      off: false,
+      extra: `${m.daysWorked} days`,
+    }));
+  }
 
   const total = data.reduce((a, b) => a + b.ms, 0);
-  const worked = data.filter((d) => d.ms > 0);
-  const avg = worked.length ? total / worked.length : 0;
-  const refLine = mode === 'daily' ? targetMs : targetMs * 5;
-  const max = Math.max(refLine, ...data.map((d) => d.ms), 1);
+  const targetTotal = data.reduce((a, b) => a + b.target, 0);
+  const max = Math.max(1, ...data.map((d) => Math.max(d.ms, d.target)));
+  const met = data.filter((d) => d.target > 0 && d.ms >= d.target).length;
+  const counted = data.filter((d) => d.target > 0).length;
+  const unit = mode === 'daily' ? 'working days' : mode === 'weekly' ? 'weeks' : 'months';
 
   const share = async () => {
     const text = buildTextReport(sessions, settings, office.name, now);
@@ -447,47 +554,55 @@ function ReportsScreen({ office, sessions, settings, now }) {
 
   return (
     <View>
-      <View style={styles.row}>
-        <Chip label="Daily (7 days)" active={mode === 'daily'} onPress={() => setMode('daily')} />
-        <Chip label="Weekly (6 weeks)" active={mode === 'weekly'} onPress={() => setMode('weekly')} />
+      <View style={S.wrapRow}>
+        <Chip label="Daily" active={mode === 'daily'} onPress={() => setMode('daily')} />
+        <Chip label="Weekly" active={mode === 'weekly'} onPress={() => setMode('weekly')} />
+        <Chip label="Monthly" active={mode === 'monthly'} onPress={() => setMode('monthly')} />
       </View>
 
-      <View style={styles.row}>
-        <Stat label={mode === 'daily' ? 'This 7 days' : 'This 6 weeks'} value={fmtDuration(total)} />
-        <Stat label={mode === 'daily' ? 'Avg per work day' : 'Avg per week'} value={fmtDuration(avg)} />
+      <View style={S.row}>
+        <Stat label="Total" value={fmtDuration(total)} />
+        <Stat label="Target" value={fmtDuration(targetTotal)} />
+        <Stat label="Achieved" value={targetTotal ? `${Math.round((total / targetTotal) * 100)}%` : '–'} />
       </View>
 
-      <View style={styles.card}>
-        <View style={styles.chart}>
+      <View style={S.card}>
+        <View style={S.chart}>
           {data.map((d) => (
-            <View key={d.key} style={styles.barCol}>
-              <Text style={styles.barValue}>{d.ms > 0 ? (d.ms / 3600000).toFixed(1) : ''}</Text>
-              <View style={styles.barArea}>
+            <View key={d.key} style={S.barCol}>
+              <Text style={S.barValue}>{d.ms > 0 ? (d.ms / 3600000).toFixed(mode === 'monthly' ? 0 : 1) : ''}</Text>
+              <View style={S.barArea}>
+                {d.target > 0 && <View style={[S.targetMark, { bottom: `${(d.target / max) * 100}%` }]} />}
                 <View
                   style={[
-                    styles.bar,
-                    { height: `${(d.ms / max) * 100}%`, backgroundColor: d.ms >= refLine ? C.green : C.primary },
+                    S.bar,
+                    {
+                      height: `${(d.ms / max) * 100}%`,
+                      backgroundColor: d.off ? C.off : d.target > 0 && d.ms >= d.target ? C.green : C.primary,
+                    },
                   ]}
                 />
               </View>
-              <Text style={styles.barLabel}>{d.label}</Text>
+              <Text style={[S.barLabel, d.off && { color: C.off }]}>{d.label}</Text>
             </View>
           ))}
         </View>
-        <Text style={styles.hint}>
-          Hours per {mode === 'daily' ? 'day' : 'week'}. Green = reached target ({mode === 'daily' ? `${settings.targetHours}h/day` : `${settings.targetHours * 5}h/week`}).
+        <Text style={S.hint}>
+          Hours per {mode === 'daily' ? 'day' : mode === 'weekly' ? 'week' : 'month'}. Line = target. Green = target reached
+          {mode === 'daily' ? ', grey = day off' : ''}. Target met on {met} of {counted} {unit}.
         </Text>
       </View>
 
-      <View style={styles.card}>
+      <View style={S.card}>
         {data
           .slice()
           .reverse()
           .map((d) => (
-            <View key={d.key} style={styles.listRow}>
-              <Text style={styles.listMain}>{d.title}</Text>
-              <Text style={styles.listSide}>
+            <View key={d.key} style={S.listRow}>
+              <Text style={S.listMain}>{d.title}</Text>
+              <Text style={S.listSide}>
                 {fmtDuration(d.ms)}
+                {d.off ? ' · off' : ` / ${fmtDuration(d.target)}`}
                 {d.extra ? ` · ${d.extra}` : ''}
               </Text>
             </View>
@@ -500,121 +615,254 @@ function ReportsScreen({ office, sessions, settings, now }) {
 }
 
 // ---------------------------------------------------------------- Settings
-function SettingsScreen({ office, settings, tracking, perm, onChangeOffice, onSettings, onToggleTracking, onClear }) {
+function SettingsScreen({ office, settings, now, tracking, perm, onChangeOffice, onSettings, onToggleTracking, onClear }) {
+  const { S } = useTheme();
+  const set = (patch) => onSettings({ ...settings, ...patch });
+  const autoWeekly = settings.dailyTarget * settings.workDays.length;
+  const weekly = settings.weeklyTarget != null ? settings.weeklyTarget : autoWeekly;
+  const autoMonthly = monthlyTargetMs({ ...settings, monthlyTarget: null }, startOfMonth(now)) / 3600000;
+  const monthly = settings.monthlyTarget != null ? settings.monthlyTarget : autoMonthly;
+  const theme = settings.theme || 'system';
+
   return (
     <View>
-      <Text style={styles.section}>Office</Text>
-      <View style={styles.card}>
-        <Text style={styles.listMain}>{office.name}</Text>
-        <Text style={styles.sub}>
+      <Text style={S.section}>Appearance</Text>
+      <View style={S.wrapRow}>
+        <Chip label="System" active={theme === 'system'} onPress={() => set({ theme: 'system' })} />
+        <Chip label="☀️ Light" active={theme === 'light'} onPress={() => set({ theme: 'light' })} />
+        <Chip label="🌙 Dark" active={theme === 'dark'} onPress={() => set({ theme: 'dark' })} />
+      </View>
+
+      <Text style={S.section}>Office</Text>
+      <View style={S.card}>
+        <Text style={S.listMain}>{office.name}</Text>
+        <Text style={S.sub}>
           {office.latitude.toFixed(5)}, {office.longitude.toFixed(5)} · radius {office.radius} m
         </Text>
         <Btn title="Change office location" variant="outline" onPress={onChangeOffice} />
       </View>
 
-      <Text style={styles.section}>Tracking</Text>
-      <View style={styles.card}>
-        <Text style={styles.listMain}>Automatic tracking: {tracking ? 'On' : 'Off'}</Text>
-        <Text style={styles.sub}>Background location: {perm.background ? 'Allowed' : 'Not allowed'}</Text>
-        <Btn title={tracking ? 'Pause tracking' : 'Turn tracking on'} variant="outline" onPress={onToggleTracking} />
+      <Text style={S.section}>Working days</Text>
+      <View style={S.card}>
+        <DayPicker value={settings.workDays} onChange={(workDays) => set({ workDays })} weekStartsOn={settings.weekStartsOn} />
+        <Text style={S.hint}>Days off are not counted against your targets. Time at the office on those days is still recorded.</Text>
       </View>
 
-      <Text style={styles.section}>Daily target</Text>
-      <View style={[styles.card, styles.row, { alignItems: 'center' }]}>
-        <Btn title="−" variant="outline" onPress={() => onSettings({ ...settings, targetHours: Math.max(1, settings.targetHours - 0.5) })} />
-        <Text style={[styles.bigNumber, styles.flex, { textAlign: 'center', fontSize: 28 }]}>{settings.targetHours} h</Text>
-        <Btn title="+" variant="outline" onPress={() => onSettings({ ...settings, targetHours: Math.min(16, settings.targetHours + 0.5) })} />
+      <Text style={S.section}>Targets</Text>
+      <View style={S.card}>
+        <Text style={S.label}>Daily (each working day)</Text>
+        <Stepper
+          value={fmtHours(settings.dailyTarget)}
+          onMinus={() => set({ dailyTarget: Math.max(0.5, settings.dailyTarget - 0.5) })}
+          onPlus={() => set({ dailyTarget: Math.min(16, settings.dailyTarget + 0.5) })}
+        />
+
+        <View style={[S.spread, { marginTop: 12 }]}>
+          <Text style={S.label}>Weekly</Text>
+          <Chip label={settings.weeklyTarget == null ? 'Auto ✓' : 'Use auto'} active={settings.weeklyTarget == null} onPress={() => set({ weeklyTarget: null })} />
+        </View>
+        <Stepper
+          value={fmtHours(weekly)}
+          onMinus={() => set({ weeklyTarget: Math.max(1, weekly - 1) })}
+          onPlus={() => set({ weeklyTarget: Math.min(100, weekly + 1) })}
+        />
+        <Text style={S.hint}>Auto = daily target × {settings.workDays.length} working days = {fmtHours(autoWeekly)}</Text>
+
+        <View style={[S.spread, { marginTop: 12 }]}>
+          <Text style={S.label}>Monthly</Text>
+          <Chip label={settings.monthlyTarget == null ? 'Auto ✓' : 'Use auto'} active={settings.monthlyTarget == null} onPress={() => set({ monthlyTarget: null })} />
+        </View>
+        <Stepper
+          value={fmtHours(monthly)}
+          onMinus={() => set({ monthlyTarget: Math.max(5, Math.round(monthly) - 5) })}
+          onPlus={() => set({ monthlyTarget: Math.min(400, Math.round(monthly) + 5) })}
+        />
+        <Text style={S.hint}>Auto = daily target × working days in each month ({fmtHours(autoMonthly)} this month)</Text>
       </View>
 
-      <Text style={styles.section}>Week starts on</Text>
-      <View style={[styles.row, { flexWrap: 'wrap' }]}>
+      <Text style={S.section}>Week starts on</Text>
+      <View style={S.wrapRow}>
         {DAY_NAMES.map((d, i) => (
-          <Chip key={d} label={d} active={settings.weekStartsOn === i} onPress={() => onSettings({ ...settings, weekStartsOn: i })} />
+          <Chip key={d} label={d} active={settings.weekStartsOn === i} onPress={() => set({ weekStartsOn: i })} />
         ))}
       </View>
 
-      <Text style={styles.section}>Data</Text>
-      <Text style={styles.hint}>All data stays on this phone only. Nothing is uploaded.</Text>
+      <Text style={S.section}>Automatic location check</Text>
+      <View style={S.card}>
+        <Text style={S.listMain}>{tracking ? 'On — checks every few minutes' : 'Off'}</Text>
+        <Text style={S.sub}>Background location: {perm.background ? 'Allowed' : 'Not allowed'}</Text>
+        <Btn title={tracking ? 'Pause tracking' : 'Turn tracking on'} variant="outline" onPress={onToggleTracking} />
+      </View>
+
+      <Text style={S.section}>Notification bar</Text>
+      <View style={S.card}>
+        <Text style={S.sub}>Show today's and this week's office time in the notification bar.</Text>
+        <View style={[S.wrapRow, { marginTop: 8 }]}>
+          <Chip
+            label="Show"
+            active={settings.showNotification !== false}
+            onPress={async () => {
+              await setupNotifications();
+              set({ showNotification: true });
+            }}
+          />
+          <Chip label="Hide" active={settings.showNotification === false} onPress={() => set({ showNotification: false })} />
+        </View>
+      </View>
+
+      <Text style={S.section}>Data</Text>
+      <Text style={S.hint}>All data stays on this phone only. Nothing is uploaded.</Text>
       <Btn title="Erase all data" variant="danger" onPress={onClear} />
     </View>
   );
 }
 
 // ---------------------------------------------------------------- Small UI pieces
+function DayPicker({ value, onChange, weekStartsOn }) {
+  const { S } = useTheme();
+  const toggle = (d) => {
+    if (value.includes(d)) {
+      if (value.length === 1) return Alert.alert('Keep at least one working day');
+      onChange(value.filter((x) => x !== d));
+    } else onChange([...value, d].sort());
+  };
+  return (
+    <View style={S.wrapRow}>
+      {orderedDays(weekStartsOn).map((d) => (
+        <Chip key={d} label={DAY_NAMES[d]} active={value.includes(d)} onPress={() => toggle(d)} />
+      ))}
+    </View>
+  );
+}
+
+function Stepper({ value, onMinus, onPlus }) {
+  const { S } = useTheme();
+  return (
+    <View style={[S.row, { alignItems: 'center' }]}>
+      <Btn title="−" variant="outline" onPress={onMinus} style={S.stepBtn} />
+      <Text style={S.stepValue}>{value}</Text>
+      <Btn title="+" variant="outline" onPress={onPlus} style={S.stepBtn} />
+    </View>
+  );
+}
+
+function Progress({ ms, target }) {
+  const { C, S } = useTheme();
+  const pct = target > 0 ? Math.min(1, ms / target) : 0;
+  return (
+    <>
+      <View style={S.progressTrack}>
+        <View style={[S.progressFill, { width: `${pct * 100}%`, backgroundColor: pct >= 1 ? C.green : C.primary }]} />
+      </View>
+      {target > 0 &&
+        (ms < target ? (
+          <Text style={S.hint}>{fmtDuration(target - ms)} left to reach the target</Text>
+        ) : (
+          <Text style={[S.hint, { color: C.green }]}>Target reached ✓</Text>
+        ))}
+    </>
+  );
+}
+
+function TargetLine({ label, ms, target }) {
+  const { S } = useTheme();
+  return (
+    <View>
+      <View style={S.spread}>
+        <Text style={S.listMain}>{label}</Text>
+        <Text style={S.listSide}>
+          {fmtDuration(ms)} / {fmtDuration(target)}
+        </Text>
+      </View>
+      <Progress ms={ms} target={target} />
+    </View>
+  );
+}
+
 function Btn({ title, onPress, variant = 'primary', disabled, style }) {
+  const { S } = useTheme();
   const v = {
-    primary: [styles.btnPrimary, styles.btnTextLight],
-    outline: [styles.btnOutline, styles.btnTextDark],
-    ghost: [null, styles.btnTextDark],
-    danger: [styles.btnDanger, styles.btnTextLight],
+    primary: [S.btnPrimary, S.btnTextLight],
+    outline: [S.btnOutline, S.btnTextDark],
+    ghost: [null, S.btnTextDark],
+    danger: [S.btnDanger, S.btnTextLight],
   }[variant];
   return (
-    <Pressable onPress={onPress} disabled={disabled} style={[styles.btn, v[0], disabled && { opacity: 0.5 }, style]}>
-      <Text style={[styles.btnText, v[1]]}>{title}</Text>
+    <Pressable onPress={onPress} disabled={disabled} style={[S.btn, v[0], disabled && { opacity: 0.5 }, style]}>
+      <Text style={[S.btnText, v[1]]}>{title}</Text>
     </Pressable>
   );
 }
 
 function Chip({ label, active, onPress }) {
+  const { S } = useTheme();
   return (
-    <Pressable onPress={onPress} style={[styles.chip, active && styles.chipActive]}>
-      <Text style={[styles.chipText, active && { color: '#fff' }]}>{label}</Text>
+    <Pressable onPress={onPress} style={[S.chip, active && S.chipActive]}>
+      <Text style={[S.chipText, active && { color: '#fff' }]}>{label}</Text>
     </Pressable>
   );
 }
 
 function Stat({ label, value }) {
+  const { S } = useTheme();
   return (
-    <View style={[styles.card, styles.flex]}>
-      <Text style={styles.sub}>{label}</Text>
-      <Text style={[styles.bigNumber, { fontSize: 24 }]}>{value}</Text>
+    <View style={[S.card, S.flex, { padding: 12 }]}>
+      <Text style={S.sub}>{label}</Text>
+      <Text style={[S.bigNumber, { fontSize: 20, marginTop: 4 }]}>{value}</Text>
     </View>
   );
 }
 
 // ---------------------------------------------------------------- Styles
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: C.bg },
-  header: { paddingHorizontal: 20, paddingTop: 44, paddingBottom: 12, backgroundColor: C.card, borderBottomWidth: 1, borderColor: C.grey },
-  headerTitle: { fontSize: 22, fontWeight: '700', color: C.text },
-  headerSub: { fontSize: 14, color: C.sub },
-  body: { padding: 16, paddingBottom: 40 },
-  bigTitle: { fontSize: 26, fontWeight: '700', color: C.text, marginTop: 40, marginBottom: 6 },
-  card: { backgroundColor: C.card, borderRadius: 14, padding: 16, marginBottom: 12 },
-  row: { flexDirection: 'row', gap: 8, marginBottom: 8 },
-  flex: { flex: 1 },
-  label: { fontSize: 14, fontWeight: '600', color: C.text, marginTop: 12, marginBottom: 6 },
-  sub: { fontSize: 14, color: C.sub },
-  hint: { fontSize: 12, color: C.sub, marginTop: 6, marginBottom: 6 },
-  section: { fontSize: 13, fontWeight: '700', color: C.sub, textTransform: 'uppercase', marginTop: 12, marginBottom: 6 },
-  input: { borderWidth: 1, borderColor: C.grey, borderRadius: 10, padding: 12, fontSize: 16, color: C.text, marginTop: 6, backgroundColor: '#FAFAFA' },
-  status: { fontSize: 16, fontWeight: '700' },
-  bigNumber: { fontSize: 44, fontWeight: '800', color: C.text, marginTop: 8 },
-  progressTrack: { height: 10, borderRadius: 5, backgroundColor: C.grey, marginTop: 12, overflow: 'hidden' },
-  progressFill: { height: 10, backgroundColor: C.green },
-  warn: { backgroundColor: C.amberBg, borderRadius: 12, padding: 12, marginBottom: 12 },
-  warnText: { color: C.amber, fontSize: 14 },
-  listRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 10, borderBottomWidth: 1, borderColor: '#F1F2F4' },
-  listMain: { fontSize: 15, color: C.text, fontWeight: '600' },
-  listSide: { fontSize: 15, color: C.sub },
-  chart: { flexDirection: 'row', height: 180, alignItems: 'flex-end', gap: 6 },
-  barCol: { flex: 1, alignItems: 'center', height: '100%' },
-  barValue: { fontSize: 10, color: C.sub, height: 14 },
-  barArea: { flex: 1, width: '100%', justifyContent: 'flex-end' },
-  bar: { width: '100%', borderTopLeftRadius: 6, borderTopRightRadius: 6, minHeight: 2 },
-  barLabel: { fontSize: 11, color: C.sub, marginTop: 4 },
-  tabBar: { flexDirection: 'row', backgroundColor: C.card, borderTopWidth: 1, borderColor: C.grey, paddingBottom: 20 },
-  tabBtn: { flex: 1, paddingVertical: 14, alignItems: 'center' },
-  tabText: { fontSize: 15, color: C.sub, fontWeight: '600' },
-  tabTextActive: { color: C.primary },
-  btn: { borderRadius: 12, paddingVertical: 14, paddingHorizontal: 16, alignItems: 'center', marginTop: 8 },
-  btnPrimary: { backgroundColor: C.primary },
-  btnOutline: { borderWidth: 1.5, borderColor: C.primary, backgroundColor: C.card },
-  btnDanger: { backgroundColor: C.red },
-  btnText: { fontSize: 15, fontWeight: '700' },
-  btnTextLight: { color: '#fff' },
-  btnTextDark: { color: C.primary },
-  chip: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 20, backgroundColor: C.card, borderWidth: 1, borderColor: C.grey, marginBottom: 6 },
-  chipActive: { backgroundColor: C.primary, borderColor: C.primary },
-  chipText: { fontSize: 14, color: C.text, fontWeight: '600' },
-});
+function makeStyles(C) {
+  return StyleSheet.create({
+    screen: { flex: 1, backgroundColor: C.bg },
+    header: { paddingHorizontal: 20, paddingTop: 44, paddingBottom: 12, backgroundColor: C.card, borderBottomWidth: 1, borderColor: C.grey },
+    headerTitle: { fontSize: 22, fontWeight: '700', color: C.text },
+    headerSub: { fontSize: 14, color: C.sub },
+    body: { padding: 16, paddingBottom: 40 },
+    bigTitle: { fontSize: 26, fontWeight: '700', color: C.text, marginTop: 40, marginBottom: 6 },
+    card: { backgroundColor: C.card, borderRadius: 14, padding: 16, marginBottom: 12 },
+    row: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+    wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 4 },
+    spread: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    flex: { flex: 1 },
+    label: { fontSize: 14, fontWeight: '600', color: C.text, marginTop: 12, marginBottom: 6 },
+    sub: { fontSize: 14, color: C.sub },
+    hint: { fontSize: 12, color: C.sub, marginTop: 6, marginBottom: 6 },
+    section: { fontSize: 13, fontWeight: '700', color: C.sub, textTransform: 'uppercase', marginTop: 12, marginBottom: 6 },
+    input: { borderWidth: 1, borderColor: C.grey, borderRadius: 10, padding: 12, fontSize: 16, color: C.text, marginTop: 6, backgroundColor: C.input },
+    status: { fontSize: 16, fontWeight: '700' },
+    offTag: { fontSize: 12, fontWeight: '700', color: C.sub, backgroundColor: C.grey, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, overflow: 'hidden' },
+    bigNumber: { fontSize: 44, fontWeight: '800', color: C.text, marginTop: 8 },
+    progressTrack: { height: 10, borderRadius: 5, backgroundColor: C.grey, marginTop: 10, overflow: 'hidden' },
+    progressFill: { height: 10 },
+    warn: { backgroundColor: C.amberBg, borderRadius: 12, padding: 12, marginBottom: 12 },
+    warnText: { color: C.amber, fontSize: 14 },
+    listRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 10, borderBottomWidth: 1, borderColor: C.line },
+    listMain: { fontSize: 15, color: C.text, fontWeight: '600' },
+    listSide: { fontSize: 14, color: C.sub },
+    chart: { flexDirection: 'row', height: 180, alignItems: 'flex-end', gap: 6 },
+    barCol: { flex: 1, alignItems: 'center', height: '100%' },
+    barValue: { fontSize: 10, color: C.sub, height: 14 },
+    barArea: { flex: 1, width: '100%', justifyContent: 'flex-end' },
+    bar: { width: '100%', borderTopLeftRadius: 6, borderTopRightRadius: 6, minHeight: 2 },
+    targetMark: { position: 'absolute', left: -2, right: -2, height: 2, backgroundColor: C.text, zIndex: 1 },
+    barLabel: { fontSize: 11, color: C.sub, marginTop: 4 },
+    tabBar: { flexDirection: 'row', backgroundColor: C.card, borderTopWidth: 1, borderColor: C.grey, paddingBottom: 20 },
+    tabBtn: { flex: 1, paddingVertical: 14, alignItems: 'center' },
+    tabText: { fontSize: 15, color: C.sub, fontWeight: '600' },
+    btn: { borderRadius: 12, paddingVertical: 14, paddingHorizontal: 16, alignItems: 'center', marginTop: 8 },
+    btnPrimary: { backgroundColor: C.primary },
+    btnOutline: { borderWidth: 1.5, borderColor: C.primary, backgroundColor: C.card },
+    btnDanger: { backgroundColor: C.red },
+    btnText: { fontSize: 15, fontWeight: '700' },
+    btnTextLight: { color: '#fff' },
+    btnTextDark: { color: C.primary },
+    stepBtn: { width: 56, marginTop: 0 },
+    stepValue: { flex: 1, textAlign: 'center', fontSize: 24, fontWeight: '800', color: C.text },
+    chip: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 20, backgroundColor: C.card, borderWidth: 1, borderColor: C.grey },
+    chipActive: { backgroundColor: C.primary, borderColor: C.primary },
+    chipText: { fontSize: 14, color: C.text, fontWeight: '600' },
+  });
+}
