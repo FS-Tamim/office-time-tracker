@@ -34,7 +34,8 @@ jobs:
 
       - name: Build APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon
+        # Retry once if a download server is temporarily busy (e.g. HTTP 429).
+        run: ./gradlew assembleRelease --no-daemon || (sleep 90 && ./gradlew assembleRelease --no-daemon)
 
       - name: Rename APK
         run: cp android/app/build/outputs/apk/release/app-release.apk OfficeTimeTracker.apk
