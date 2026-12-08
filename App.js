@@ -32,9 +32,11 @@ import {
   getCurrentPosition,
   getPermissionState,
   isTracking,
+  locationServicesOn,
   requestPermissions,
   startTracking,
   stopTracking,
+  turnOnLocation,
 } from './src/tracking';
 import { clearStatusNotification, setupNotifications, updateStatusNotification } from './src/notify';
 import {
@@ -100,6 +102,8 @@ const DARK = {
 const ThemeCtx = createContext({ C: LIGHT, S: null, dark: false });
 const useTheme = () => useContext(ThemeCtx);
 
+const fmtInterval = (sec) => (sec < 60 ? `${sec} sec` : sec === 60 ? '1 min' : `${sec / 60} min`);
+
 // Display order of weekdays, starting from the user's chosen first day.
 const orderedDays = (weekStartsOn) => [0, 1, 2, 3, 4, 5, 6].map((i) => (i + weekStartsOn) % 7);
 
@@ -113,6 +117,7 @@ export default function App() {
   const [tracking, setTracking] = useState(false);
   const [perm, setPerm] = useState({ foreground: false, background: false });
   const [lastCheck, setLastCheck] = useState(null);
+  const [gpsOn, setGpsOn] = useState(true);
   const [tab, setTab] = useState('today');
   const [editingOffice, setEditingOffice] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -126,14 +131,16 @@ export default function App() {
   const { C, S } = theme;
 
   const reload = useCallback(async () => {
-    const [o, s, st, tr, p, lc] = await Promise.all([
+    const [o, s, st, tr, p, lc, g] = await Promise.all([
       getOffice(),
       getSessions(),
       getSettings(),
       isTracking(),
       getPermissionState(),
       getLastCheck(),
+      locationServicesOn(),
     ]);
+    setGpsOn(g);
     setOffice(o);
     setSessions(s);
     setSettings(st);
@@ -147,6 +154,13 @@ export default function App() {
 
   const verifyLocation = useCallback(async (o) => {
     if (!o) return;
+    // If the phone's Location switch is off, ask Android to turn it on.
+    if (!(await locationServicesOn())) {
+      const on = await turnOnLocation();
+      setGpsOn(on);
+      if (!on) return;
+    }
+    setGpsOn(true);
     try {
       setLastCheck(await checkNow(o));
     } catch (e) {
@@ -172,8 +186,10 @@ export default function App() {
   }, []);
 
   const changeSettings = async (s) => {
+    const restart = s.checkIntervalSec !== settings.checkIntervalSec;
     await saveSettings(s);
     setSettings(s);
+    if (restart && office && tracking) await startTracking(office); // apply new check interval
     updateStatusNotification();
   };
 
@@ -199,7 +215,7 @@ export default function App() {
       />
     );
   } else {
-    const common = { office, sessions, settings, now, tracking, perm };
+    const common = { office, sessions, settings, now, tracking, perm, gpsOn };
     content = (
       <SafeAreaView style={S.screen}>
         <View style={S.header}>
@@ -213,6 +229,12 @@ export default function App() {
               {...common}
               lastCheck={lastCheck}
               onCheck={() => verifyLocation(office)}
+              onTurnOnGps={async () => {
+                const on = await turnOnLocation();
+                setGpsOn(on);
+                if (on) verifyLocation(office);
+                else Linking.sendIntent ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS').catch(() => Linking.openSettings()) : Linking.openSettings();
+              }}
               onManualIn={async () => refreshSessions(await markEnter(Date.now(), 'manual'))}
               onManualOut={async () => refreshSessions(await markExit(Date.now()))}
               onDelete={(id) =>
@@ -416,7 +438,7 @@ function SetupScreen({ existing, settings, onSaved, onCancel }) {
 }
 
 // ---------------------------------------------------------------- Today
-function TodayScreen({ sessions, settings, now, tracking, perm, lastCheck, onCheck, onManualIn, onManualOut, onDelete, onFix }) {
+function TodayScreen({ sessions, settings, now, tracking, perm, gpsOn, lastCheck, onTurnOnGps, onCheck, onManualIn, onManualOut, onDelete, onFix }) {
   const { C, S } = useTheme();
   const today = startOfDay(now);
   const workDay = isWorkDay(today, settings);
@@ -433,6 +455,11 @@ function TodayScreen({ sessions, settings, now, tracking, perm, lastCheck, onChe
 
   return (
     <View>
+      {!gpsOn && (
+        <Pressable style={S.warn} onPress={onTurnOnGps}>
+          <Text style={S.warnText}>📍 Location (GPS) is turned off on this phone, so office time can't be counted. Tap here to turn it on.</Text>
+        </Pressable>
+      )}
       {(!tracking || !perm.background) && (
         <Pressable style={S.warn} onPress={onFix}>
           <Text style={S.warnText}>
@@ -478,7 +505,7 @@ function TodayScreen({ sessions, settings, now, tracking, perm, lastCheck, onChe
         <Text style={S.hint}>
           {lastCheck.error
             ? `Location check failed: ${lastCheck.error}`
-            : `Last location check ${fmtTime(lastCheck.at)} — ${lastCheck.distance} m from office (±${lastCheck.accuracy} m). Checked automatically every few minutes.`}
+            : `Last location check ${fmtTime(lastCheck.at)} — ${lastCheck.distance} m from office (±${lastCheck.accuracy} m). Checked automatically every ${fmtInterval(settings.checkIntervalSec || 60)} by GPS.`}
         </Text>
       )}
 
@@ -689,7 +716,14 @@ function SettingsScreen({ office, settings, now, tracking, perm, onChangeOffice,
 
       <Text style={S.section}>Automatic location check</Text>
       <View style={S.card}>
-        <Text style={S.listMain}>{tracking ? 'On — checks every few minutes' : 'Off'}</Text>
+        <Text style={S.listMain}>{tracking ? `On — GPS check every ${fmtInterval(settings.checkIntervalSec || 60)}` : 'Off'}</Text>
+        <Text style={[S.label, { marginTop: 8 }]}>Check location every</Text>
+        <View style={S.wrapRow}>
+          {[15, 30, 60, 120, 300].map((sec) => (
+            <Chip key={sec} label={fmtInterval(sec)} active={(settings.checkIntervalSec || 60) === sec} onPress={() => set({ checkIntervalSec: sec })} />
+          ))}
+        </View>
+        <Text style={S.hint}>Uses GPS, so no Wi-Fi or mobile data is needed. More frequent checks use more battery; 1 min is a good balance.</Text>
         <Text style={S.sub}>Background location: {perm.background ? 'Allowed' : 'Not allowed'}</Text>
         <Btn title={tracking ? 'Pause tracking' : 'Turn tracking on'} variant="outline" onPress={onToggleTracking} />
       </View>

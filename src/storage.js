@@ -22,7 +22,8 @@ export const DEFAULT_SETTINGS = {
   monthlyTarget: null,
   weekStartsOn: 0, // Sunday
   theme: 'system', // 'system' | 'light' | 'dark'
-  showNotification: true, // today & this week in the notification bar
+  showNotification: true,
+  checkIntervalSec: 60, // automatic location check every 60 s // today & this week in the notification bar
 };
 
 async function readJSON(key, fallback) {

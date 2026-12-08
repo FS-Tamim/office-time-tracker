@@ -1,13 +1,14 @@
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
-import { getOffice, markEnter, markExit, saveLastCheck } from './storage';
+import { getOffice, getSettings, markEnter, markExit, saveLastCheck } from './storage';
 import { updateStatusNotification } from './notify';
 
 export const GEOFENCE_TASK = 'office-geofence-task';
 export const LOCATION_TASK = 'office-location-task';
 
-// How often the phone re-checks its position in the background.
-const CHECK_EVERY_MS = 5 * 60 * 1000;
+// How often the phone re-checks its position in the background (user setting,
+// default every 60 seconds). Uses GPS, so it works without Wi-Fi or mobile data.
+const DEFAULT_CHECK_SEC = 60;
 
 export function distanceMeters(a, b) {
   const R = 6371000;
@@ -98,7 +99,23 @@ export async function stopTracking() {
     await Location.stopLocationUpdatesAsync(LOCATION_TASK);
 }
 
+// Is the phone's Location (GPS) switch on?
+export async function locationServicesOn() {
+  return safe(() => Location.hasServicesEnabledAsync());
+}
+
+// Android: shows the system "Turn on location?" dialog. (Phones don't allow an
+// app to switch GPS on silently; the user taps OK once.)
+export async function turnOnLocation() {
+  try {
+    await Location.enableNetworkProviderAsync();
+  } catch {}
+  return locationServicesOn();
+}
+
 export async function startTracking(office) {
+  const settings = await getSettings();
+  const everyMs = (settings.checkIntervalSec || DEFAULT_CHECK_SEC) * 1000;
   await stopTracking();
   await Location.startGeofencingAsync(GEOFENCE_TASK, [
     {
@@ -111,10 +128,10 @@ export async function startTracking(office) {
     },
   ]);
   await Location.startLocationUpdatesAsync(LOCATION_TASK, {
-    accuracy: Location.Accuracy.Balanced,
-    timeInterval: CHECK_EVERY_MS,
-    distanceInterval: 30,
-    deferredUpdatesInterval: CHECK_EVERY_MS,
+    accuracy: Location.Accuracy.High, // GPS: no Wi-Fi or internet needed
+    timeInterval: everyMs,
+    distanceInterval: 0, // check on schedule even when standing still
+    deferredUpdatesInterval: everyMs,
     pausesUpdatesAutomatically: false,
     activityType: Location.ActivityType.Other,
     showsBackgroundLocationIndicator: false,
