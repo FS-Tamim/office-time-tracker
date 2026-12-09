@@ -1,6 +1,16 @@
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
-import { getOffice, getSettings, markEnter, markExit, saveLastCheck } from './storage';
+import {
+  addCheckLog,
+  getOffice,
+  getPendingExit,
+  getSessions,
+  getSettings,
+  markEnter,
+  markExit,
+  savePendingExit,
+  saveLastCheck,
+} from './storage';
 import { updateStatusNotification } from './notify';
 
 export const GEOFENCE_TASK = 'office-geofence-task';
@@ -21,33 +31,80 @@ export function distanceMeters(a, b) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
+// Leaving must be confirmed: two readings that are clearly outside, at least
+// this far apart. One jumpy GPS reading indoors can no longer close a session.
+const CONFIRM_EXIT_MS = 50 * 1000;
+const MAX_USEFUL_ACCURACY = 150; // metres; vaguer readings are ignored
+
+// Start (or continue) a pending exit. Closes the session only when confirmed.
+async function exitEvidence(ts, note) {
+  const sessions = await getSessions();
+  const last = sessions[sessions.length - 1];
+  if (!last || last.end != null) {
+    await savePendingExit(null); // not in the office anyway
+    return 'outside';
+  }
+  const pending = await getPendingExit();
+  if (!pending) {
+    await savePendingExit({ since: ts, count: 1, note });
+    return 'leaving?';
+  }
+  pending.count += 1;
+  pending.note = note;
+  if (pending.count >= 2 && ts - pending.since >= CONFIRM_EXIT_MS) {
+    // Session ends at the FIRST outside reading, which is when you really left.
+    await markExit(pending.since, `Left: ${note}`);
+    await savePendingExit(null);
+    return 'left';
+  }
+  await savePendingExit(pending);
+  return 'leaving?';
+}
+
 // Decide inside / outside from one position reading and update the record.
 async function evaluate(office, coords, ts, source) {
   const d = distanceMeters(coords, office);
-  const acc = coords.accuracy || 0;
+  const acc = Math.round(coords.accuracy || 0);
   let inside = null;
-  if (acc <= 250) {
-    // A reading this vague can't tell us anything; ignore it.
-    const buffer = Math.max(30, Math.min(acc, 100)); // slack against GPS jitter at the edge
-    if (d <= office.radius) {
-      inside = true;
-      await markEnter(ts, source);
-    } else if (d > office.radius + buffer) {
-      inside = false;
-      await markExit(ts);
-    }
+  let result = 'unsure';
+  if (acc > MAX_USEFUL_ACCURACY) {
+    result = 'weak GPS, ignored';
+  } else if (d <= office.radius) {
+    inside = true;
+    result = 'inside';
+    await savePendingExit(null); // any "leaving?" was a false alarm
+    await markEnter(ts, source);
+  } else if (d - acc > office.radius + 15) {
+    // Even allowing for the GPS error you are clearly outside.
+    inside = false;
+    result = await exitEvidence(ts, `${Math.round(d)} m away (±${acc} m)`);
+  } else {
+    result = 'near the edge, no change';
   }
-  const result = { at: ts, distance: Math.round(d), accuracy: Math.round(acc), inside };
-  await saveLastCheck(result);
-  return result;
+  const check = { at: ts, distance: Math.round(d), accuracy: acc, inside, result };
+  await saveLastCheck(check);
+  await addCheckLog(check);
+  return check;
 }
 
 // 1) Geofence: instant event when the phone crosses the office boundary.
 TaskManager.defineTask(GEOFENCE_TASK, async ({ data, error }) => {
   if (error) return;
   const eventType = data && data.eventType;
-  if (eventType === Location.GeofencingEventType.Enter) await markEnter(Date.now(), 'auto');
-  else if (eventType === Location.GeofencingEventType.Exit) await markExit(Date.now());
+  if (eventType === Location.GeofencingEventType.Enter) {
+    const office = await getOffice();
+    // The phone's area is at least 100 m; with a smaller distance limit the next
+    // GPS check decides instead, so arriving isn't counted too early.
+    if (office && office.radius >= 100) {
+      await savePendingExit(null);
+      await markEnter(Date.now(), 'auto');
+    }
+  } else if (eventType === Location.GeofencingEventType.Exit) {
+    // Android's boundary alerts are unreliable for small areas, so this only
+    // starts a "leaving?" check; the next GPS reading has to confirm it.
+    await exitEvidence(Date.now(), 'phone reported leaving the area');
+    await addCheckLog({ at: Date.now(), result: 'phone: left area? (waiting to confirm)' });
+  }
   await updateStatusNotification();
 });
 
@@ -132,7 +189,7 @@ export async function startTracking(office) {
       identifier: 'office',
       latitude: office.latitude,
       longitude: office.longitude,
-      radius: office.radius,
+      radius: Math.max(office.radius, 100), // Android geofences are unreliable below ~100 m
       notifyOnEnter: true,
       notifyOnExit: true,
     },

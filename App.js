@@ -18,7 +18,9 @@ import {
   DEFAULT_SETTINGS,
   clearAll,
   deleteSession,
+  getCheckLog,
   getLastCheck,
+  savePendingExit,
   getOffice,
   getSessions,
   getSettings,
@@ -267,7 +269,10 @@ export default function App() {
                 else Linking.sendIntent ? Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS').catch(() => Linking.openSettings()) : Linking.openSettings();
               }}
               onManualIn={async () => refreshSessions(await markEnter(Date.now(), 'manual'))}
-              onManualOut={async () => refreshSessions(await markExit(Date.now()))}
+              onManualOut={async () => {
+                await savePendingExit(null);
+                refreshSessions(await markExit(Date.now(), 'Checked out manually'));
+              }}
               onDelete={(id) =>
                 Alert.alert('Delete this session?', 'It will be removed from your reports.', [
                   { text: 'Cancel', style: 'cancel' },
@@ -719,7 +724,7 @@ function TodayScreen({ sessions, settings, now, tracking, perm, gpsOn, lastCheck
         <Text style={S.hint}>
           {lastCheck.error
             ? `Location check failed: ${lastCheck.error}`
-            : `Last location check ${fmtTime(lastCheck.at)} — ${lastCheck.distance} m from office (±${lastCheck.accuracy} m). Checked automatically every ${fmtInterval(settings.checkIntervalSec || 60)} by GPS.`}
+            : `Last location check ${fmtTime(lastCheck.at)}: ${lastCheck.distance} m from office (±${lastCheck.accuracy} m)${lastCheck.result ? `, ${lastCheck.result}` : ''}. Checked automatically every ${fmtInterval(settings.checkIntervalSec || 60)} by GPS. Leaving is only recorded after two readings confirm it.`}
         </Text>
       )}
 
@@ -731,10 +736,13 @@ function TodayScreen({ sessions, settings, now, tracking, perm, gpsOn, lastCheck
             <Text style={S.listMain}>
               {fmtTime(s.start)} → {s.end == null ? 'now' : fmtTime(s.end)}
             </Text>
-            <Text style={S.listSide}>
-              {fmtDuration((s.end == null ? now : s.end) - s.start)}
-              {s.source === 'manual' ? ' ✎' : ''}
-            </Text>
+            <View style={{ alignItems: 'flex-end', flexShrink: 1 }}>
+              <Text style={S.listSide}>
+                {fmtDuration((s.end == null ? now : s.end) - s.start)}
+                {s.source === 'manual' ? ' ✎' : ''}
+              </Text>
+              {!!s.endReason && <Text style={[S.hint, { marginTop: 2, marginBottom: 0, textAlign: 'right' }]}>{s.endReason}</Text>}
+            </View>
           </Pressable>
         ))}
         {todays.length > 0 && <Text style={S.hint}>Long-press a session to delete it.</Text>}
@@ -960,6 +968,8 @@ function SettingsScreen({ office, settings, now, tracking, perm, onChangeOffice,
         </View>
       </View>
 
+      <CheckLog />
+
       <Text style={S.section}>Background running</Text>
       <View style={S.card}>
         <Text style={S.sub}>If tracking stops when the phone is idle, set WorkPin to "Don't optimise" / "Unrestricted".</Text>
@@ -982,6 +992,37 @@ function SettingsScreen({ office, settings, now, tracking, perm, onChangeOffice,
 }
 
 // ---------------------------------------------------------------- Small UI pieces
+function CheckLog() {
+  const { S } = useTheme();
+  const [open, setOpen] = useState(false);
+  const [log, setLog] = useState([]);
+  const toggle = async () => {
+    if (!open) setLog((await getCheckLog()).slice().reverse());
+    setOpen(!open);
+  };
+  return (
+    <>
+      <Text style={S.section}>Recent location checks</Text>
+      <Btn title={open ? 'Hide recent checks' : 'Show recent location checks'} variant="outline" onPress={toggle} />
+      {open && (
+        <View style={[S.card, { marginTop: 12 }]}>
+          {log.length === 0 && <Text style={S.sub}>No checks yet.</Text>}
+          {log.map((c, i) => (
+            <View key={`${c.at}-${i}`} style={S.listRow}>
+              <Text style={S.listMain}>{fmtTime(c.at)}</Text>
+              <Text style={[S.listSide, { flexShrink: 1, textAlign: 'right' }]}>
+                {c.distance != null ? `${c.distance} m (±${c.accuracy} m) · ` : ''}
+                {c.result || (c.inside ? 'inside' : 'outside')}
+              </Text>
+            </View>
+          ))}
+          <Text style={S.hint}>The last 40 checks. Use this to see why a session started or ended.</Text>
+        </View>
+      )}
+    </>
+  );
+}
+
 function RadiusEditor({ value, onSave }) {
   const { C, S } = useTheme();
   const [text, setText] = useState(String(value));

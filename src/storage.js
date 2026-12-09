@@ -5,11 +5,13 @@ const KEYS = {
   sessions: 'ot.sessions',
   settings: 'ot.settings',
   lastCheck: 'ot.lastCheck',
+  pendingExit: 'ot.pendingExit',
+  checkLog: 'ot.checkLog',
 };
 
 // If you step out and come back within this gap, it counts as one session
 // (stops GPS jitter or a short tea break from splitting the day).
-const MERGE_GAP_MS = 5 * 60 * 1000;
+const MERGE_GAP_MS = 15 * 60 * 1000;
 // Sessions shorter than this are discarded as noise.
 const MIN_SESSION_MS = 60 * 1000;
 
@@ -53,6 +55,19 @@ export async function getSettings() {
 export const saveSettings = (s) => AsyncStorage.setItem(KEYS.settings, JSON.stringify(s));
 
 export const getLastCheck = () => readJSON(KEYS.lastCheck, null);
+
+// A "probably left" reading waiting for a second reading to confirm it.
+export const getPendingExit = () => readJSON(KEYS.pendingExit, null);
+export const savePendingExit = (p) =>
+  p ? AsyncStorage.setItem(KEYS.pendingExit, JSON.stringify(p)) : AsyncStorage.removeItem(KEYS.pendingExit);
+
+// Last 40 location checks, shown in Settings so you can see what the app saw.
+export const getCheckLog = () => readJSON(KEYS.checkLog, []);
+export async function addCheckLog(entry) {
+  const log = await getCheckLog();
+  log.push(entry);
+  await AsyncStorage.setItem(KEYS.checkLog, JSON.stringify(log.slice(-40)));
+}
 export const saveLastCheck = (c) => AsyncStorage.setItem(KEYS.lastCheck, JSON.stringify(c));
 
 export async function clearAll() {
@@ -66,6 +81,7 @@ export async function markEnter(ts = Date.now(), source = 'auto') {
   if (last && last.end == null) return sessions; // already inside
   if (last && ts - last.end < MERGE_GAP_MS) {
     last.end = null; // short break: continue the previous session
+    delete last.endReason;
   } else {
     sessions.push({ id: String(ts), start: ts, end: null, source });
   }
@@ -74,11 +90,13 @@ export async function markEnter(ts = Date.now(), source = 'auto') {
 }
 
 // Called when the user leaves the office.
-export async function markExit(ts = Date.now()) {
+export async function markExit(ts = Date.now(), reason = '') {
   const sessions = await getSessions();
   const last = sessions[sessions.length - 1];
   if (!last || last.end != null) return sessions; // already outside
   last.end = Math.max(ts, last.start);
+  last.endReason = reason; // shown under the session, e.g. "Left: 180 m away (±12 m)"
+  delete last.reopened;
   if (last.end - last.start < MIN_SESSION_MS) sessions.pop();
   await saveSessions(sessions);
   return sessions;

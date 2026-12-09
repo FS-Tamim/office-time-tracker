@@ -171,11 +171,19 @@ let watchId = null, timer = null, geoState = 'prompt', locError = null, wakeLock
 const GEO = { enableHighAccuracy: true, timeout: 30000, maximumAge: 0 };
 function evaluate(c, ts) {
   const o = st.office; if (!o) return;
-  const d = dist(c, o), acc = c.accuracy || 0; let inside = null;
-  if (acc <= 250) { const buf = Math.max(30, Math.min(acc, 100)); if (d <= o.radius) inside = true; else if (d > o.radius + buf) inside = false; }
+  const d = dist(c, o), acc = Math.round(c.accuracy || 0); let inside = null, result = 'unsure';
   const before = !!openS();
-  if (inside === true) enter(ts); else if (inside === false) exit(ts);
-  st.lastCheck = { at: ts, distance: Math.round(d), accuracy: Math.round(acc), inside };
+  if (acc > 150) result = 'weak GPS, ignored';
+  else if (d <= o.radius) { inside = true; result = 'inside'; st.pendingExit = null; enter(ts); }
+  else if (d - acc > o.radius + 15) {
+    // Leaving must be confirmed by two clearly-outside readings, so one jumpy reading can't close a session.
+    inside = false; const p = st.pendingExit;
+    if (!openS()) { st.pendingExit = null; result = 'outside'; }
+    else if (!p) { st.pendingExit = { since: ts, count: 1 }; result = 'leaving?'; }
+    else if (++p.count >= 2 && ts - p.since >= 50000) { exit(p.since); const l = st.sessions[st.sessions.length - 1]; if (l && l.end != null && !l.endReason) l.endReason = `Left: ${Math.round(d)} m away (±${acc} m)`; st.pendingExit = null; result = 'left'; }
+    else result = 'leaving?';
+  } else result = 'near the edge, no change';
+  st.lastCheck = { at: ts, distance: Math.round(d), accuracy: acc, inside, result };
   locError = null; save();
   const after = !!openS();
   if (before !== after) notify(after ? 'Arrived at the office' : 'Left the office');
@@ -310,9 +318,9 @@ function vToday() {
     <div class="spread"><b>This month (${MONTHS[new Date(now).getMonth()]})</b><span class="sub">${dur(overlap(m, addMonths(m, 1), now))} / ${dur(monthTarget(m))}</span></div>${progress(overlap(m, addMonths(m, 1), now), monthTarget(m))}
   </div>
   <div class="row"><button class="btn out grow" data-act="checkNow">Check now</button>${s ? '<button class="btn out grow" data-act="manualOut">Check out</button>' : '<button class="btn out grow" data-act="manualIn">Check in manually</button>'}</div>
-  ${lc ? `<p class="hint">Last location check ${tm(lc.at)}: ${lc.distance} m from office (±${lc.accuracy} m). Checked every ${fmtInt(S().checkIntervalSec)} while WorkPin is open.</p>` : ''}
+  ${lc ? `<p class="hint">Last location check ${tm(lc.at)}: ${lc.distance} m from office (±${lc.accuracy} m)${lc.result ? `, ${lc.result}` : ''}. Leaving is recorded only after two readings confirm it. Checked every ${fmtInt(S().checkIntervalSec)} while WorkPin is open.</p>` : ''}
   <div class="sec">Today's sessions</div>
-  <div class="card list">${todays.length ? todays.map(x => `<div class="it"><b>${tm(x.start)} → ${x.end == null ? 'now' : tm(x.end)}</b><span>${dur((x.end == null ? now : x.end) - x.start)}${x.source === 'manual' ? ' ✎' : ''} <button class="x" title="Delete session" aria-label="Delete session" data-act="del:${x.id}">×</button></span></div>`).join('') : '<p class="sub">No office time recorded yet today.</p>'}</div>
+  <div class="card list">${todays.length ? todays.map(x => `<div class="it"><b>${tm(x.start)} → ${x.end == null ? 'now' : tm(x.end)}</b><span style="text-align:right">${dur((x.end == null ? now : x.end) - x.start)}${x.source === 'manual' ? ' ✎' : ''}${x.endReason ? `<br><small>${esc(x.endReason)}</small>` : ''} <button class="x" title="Delete session" aria-label="Delete session" data-act="del:${x.id}">×</button></span></div>`).join('') : '<p class="sub">No office time recorded yet today.</p>'}</div>
   <p class="hint">Keep this page open for automatic counting. ${'wakeLock' in navigator ? 'Turn on "Keep screen awake" in Settings to stop your phone sleeping.' : ''}</p>`;
 }
 function reportData(now) {
@@ -421,7 +429,7 @@ const actions = {
   cancelSetup: () => { editingOffice = false; setupDraft = null; render(); },
   checkNow: () => { checkNow(); toast('Checking location…'); },
   manualIn: () => { enter(Date.now(), 'manual'); save(); render(); },
-  manualOut: () => { exit(Date.now(), true); save(); render(); },
+  manualOut: () => { st.pendingExit = null; exit(Date.now(), true); const l = st.sessions[st.sessions.length - 1]; if (l && l.end != null) l.endReason = 'Checked out manually'; save(); render(); },
   pause: () => { stopTracking(); render(); },
   resume: () => { startTracking(); render(); },
   editOffice: () => { editingOffice = true; setupDraft = null; window.scrollTo(0, 0); render(); },
