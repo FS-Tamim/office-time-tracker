@@ -18,6 +18,7 @@ import {
   DEFAULT_SETTINGS,
   clearAll,
   deleteSession,
+  joinWithPrevious,
   getCheckLog,
   getLastCheck,
   savePendingExit,
@@ -273,12 +274,24 @@ export default function App() {
                 await savePendingExit(null);
                 refreshSessions(await markExit(Date.now(), 'Checked out manually'));
               }}
-              onDelete={(id) =>
-                Alert.alert('Delete this session?', 'It will be removed from your reports.', [
-                  { text: 'Cancel', style: 'cancel' },
-                  { text: 'Delete', style: 'destructive', onPress: async () => refreshSessions(await deleteSession(id)) },
-                ])
-              }
+              onDelete={(id) => {
+                const i = sessions.findIndex((x) => x.id === id);
+                const prev = i > 0 ? sessions[i - 1] : null;
+                const canJoin = !!prev && prev.end != null && prev.end > startOfDay(now);
+                Alert.alert(
+                  'Edit this session',
+                  canJoin
+                    ? `Join it with the previous session (${fmtTime(prev.start)} → ${fmtTime(prev.end)}) if you didn't really leave the office in between, or delete it.`
+                    : 'Delete it if it is wrong.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    ...(canJoin
+                      ? [{ text: 'Join with previous', onPress: async () => refreshSessions(await joinWithPrevious(id)) }]
+                      : []),
+                    { text: 'Delete', style: 'destructive', onPress: async () => refreshSessions(await deleteSession(id)) },
+                  ]
+                );
+              }}
               onFix={async () => {
                 const r = await requestPermissions();
                 if (r.ok) await startTracking(office);
@@ -745,7 +758,7 @@ function TodayScreen({ sessions, settings, now, tracking, perm, gpsOn, lastCheck
             </View>
           </Pressable>
         ))}
-        {todays.length > 0 && <Text style={S.hint}>Long-press a session to delete it.</Text>}
+        {todays.length > 0 && <Text style={S.hint}>Long-press a session to join it with the previous one or delete it.</Text>}
       </View>
     </View>
   );
@@ -954,7 +967,7 @@ function SettingsScreen({ office, settings, now, tracking, perm, onChangeOffice,
 
       <Text style={S.section}>Notification bar</Text>
       <View style={S.card}>
-        <Text style={S.sub}>Show today's and this week's office time in the notification bar.</Text>
+        <Text style={S.sub}>Show today's, this week's and this month's office time in WorkPin's notification. When hidden, it just says "Tracking your office time".</Text>
         <View style={[S.wrapRow, { marginTop: 8 }]}>
           <Chip
             label="Show"

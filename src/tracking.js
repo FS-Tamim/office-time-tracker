@@ -204,7 +204,7 @@ export async function startTracking(office) {
     showsBackgroundLocationIndicator: false,
     foregroundService: {
       notificationTitle: 'WorkPin',
-      notificationBody: 'Checking automatically whether you are at the office',
+      notificationBody: 'Tracking your office time',
       notificationColor: '#2563EB',
     },
   });

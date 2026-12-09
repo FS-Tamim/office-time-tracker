@@ -102,6 +102,21 @@ export async function markExit(ts = Date.now(), reason = '') {
   return sessions;
 }
 
+// Joins a session with the one before it (fixes a false "left the office" split).
+export async function joinWithPrevious(id) {
+  const sessions = await getSessions();
+  const i = sessions.findIndex((s) => s.id === id);
+  if (i <= 0) return sessions;
+  const prev = sessions[i - 1];
+  const cur = sessions[i];
+  prev.end = cur.end; // null if the later one is still running
+  if (cur.endReason) prev.endReason = cur.endReason;
+  else delete prev.endReason;
+  sessions.splice(i, 1);
+  await saveSessions(sessions);
+  return sessions;
+}
+
 export async function deleteSession(id) {
   const sessions = (await getSessions()).filter((s) => s.id !== id);
   await saveSessions(sessions);

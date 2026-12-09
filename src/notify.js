@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import { updateServiceNotification } from '../modules/workpin-notify';
 import { getSessions, getSettings } from './storage';
 import {
   addDays,
@@ -83,7 +84,8 @@ export async function updateStatusNotification(now = Date.now()) {
   try {
     const settings = await getSettings();
     if (settings.showNotification === false) {
-      await Notifications.dismissNotificationAsync(STATUS_ID);
+      await Notifications.dismissNotificationAsync(STATUS_ID).catch(() => {});
+      updateServiceNotification('WorkPin', 'Tracking your office time');
       return;
     }
     const sessions = await getSessions();
@@ -100,6 +102,14 @@ export async function updateStatusNotification(now = Date.now()) {
 
     const title = `${inside ? '🟢 In office' : '⚪ Away'} · Today ${fmtDuration(todayMs)}${dayT ? ` / ${fmtDuration(dayT)}` : ' (day off)'}`;
     const body = `This week ${fmtDuration(weekMs)} / ${fmtDuration(weeklyTargetMs(settings))} · This month ${fmtDuration(monthMs)} / ${fmtDuration(monthlyTargetMs(settings, month))}`;
+
+    if (Platform.OS === 'android') {
+      // ONE notification: write the times into the location service's own
+      // notification (the blue WorkPin one) and remove the old separate one.
+      updateServiceNotification(title, body);
+      await Notifications.dismissNotificationAsync(STATUS_ID).catch(() => {});
+      return;
+    }
 
     await Notifications.scheduleNotificationAsync({
       identifier: STATUS_ID, // same id = the existing notification is replaced, not duplicated
