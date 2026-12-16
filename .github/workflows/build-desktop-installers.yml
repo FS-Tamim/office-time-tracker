@@ -91,16 +91,17 @@ jobs:
       - run: ls -la out
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: desktop-v2.2
-          name: Focus Time Tracker 2.2 - desktop installers
+          tag_name: desktop-v2.3
+          name: Focus Time Tracker 2.3 - desktop installers
           target_commitish: ${{ github.sha }}
           make_latest: false
           body: |
             **Windows:** download `FocusTimeTracker-Setup.exe` and run it.
             If Windows shows "Windows protected your PC", click **More info > Run anyway**.
 
-            **Mac:** download `FocusTimeTracker-Mac-Universal.dmg` (works on every Mac) or
-            `FocusTimeTracker-Mac-AppleSilicon.dmg` (M1/M2/M3/M4), open it and drag the app to Applications.
-            First launch: right-click the app > Open, or System Settings > Privacy & Security > Open Anyway.
-            Then allow it under Accessibility and Input Monitoring.
+            **Mac (M1/M2/M3/M4):** download `FocusTimeTracker-Mac-AppleSilicon.dmg`, open it and drag the app to Applications.
+            If macOS says the app is damaged, run in Terminal:
+            `xattr -cr "/Applications/Focus Time Tracker.app"`
+            Then allow it under System Settings > Privacy & Security > Accessibility and Input Monitoring.
+            Click the time in the menu bar to show/hide the timer bar; right-click it for the menu.
           files: out/*

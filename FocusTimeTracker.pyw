@@ -33,7 +33,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Focus Time Tracker"
-VERSION = "2.2"
+VERSION = "2.3"
 SYSTEM = platform.system()                    # "Windows", "Darwin", "Linux"
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 LOCAL_DIR = os.path.join(os.path.expanduser("~"), ".focus_time_tracker")
@@ -165,6 +165,34 @@ def save_json(path, data):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
     os.replace(tmp, path)
+
+
+def flat_button(parent, text, command, bg, hover=None, fg="white", font=None,
+                padx=10, pady=4, width=None):
+    """A coloured button made from a Label, because macOS ignores tk.Button colours."""
+    b = tk.Label(parent, text=text, bg=bg, fg=fg, font=font, padx=padx, pady=pady,
+                 cursor="hand2")
+    if width:
+        b.config(width=width)
+    b._bg, b._hover = bg, hover or bg
+
+    def set_colors(new_bg, new_hover=None):
+        b._bg, b._hover = new_bg, new_hover or new_bg
+        b.config(bg=new_bg)
+    b.set_colors = set_colors
+    b.bind("<ButtonRelease-1>", lambda e: command())
+    b.bind("<Enter>", lambda e: b.config(bg=b._hover))
+    b.bind("<Leave>", lambda e: b.config(bg=b._bg))
+    return b
+
+
+def log_error(text):
+    try:
+        os.makedirs(LOCAL_DIR, exist_ok=True)
+        with open(os.path.join(LOCAL_DIR, "error.log"), "a", encoding="utf-8") as f:
+            f.write(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}] {text}\n")
+    except Exception:
+        pass
 
 
 # --------------------------------------------------------------------------
@@ -945,7 +973,7 @@ class App:
             self.auto_var.set(True)
             self.toggle_autostart()
         self.mini = MiniTimer(self)
-        if not self.settings.data.get("mini_timer", True):
+        if not self.settings.data.get("mini_timer", SYSTEM != "Darwin"):
             self.mini.win.withdraw()
         self._build_menu()
         self.statusbar = StatusBar(self)
@@ -1044,10 +1072,9 @@ class App:
 
         right = tk.Frame(h, bg=T["header"])
         right.pack(side="right", padx=18)
-        self.h_btn = tk.Button(right, text="▶  Start focus", command=lambda: self.mini.toggle(),
-                               font=(F, 11, "bold"), fg="white", bg=T["accent"],
-                               activebackground="#258a4e", activeforeground="white",
-                               relief="flat", bd=0, padx=16, pady=8, cursor="hand2")
+        self.h_btn = flat_button(right, "▶  Start focus", lambda: self.mini.toggle(),
+                                 bg=T["accent"], hover="#258a4e", font=(F, 11, "bold"),
+                                 padx=16, pady=8)
         self.h_btn.pack(side="right", padx=(12, 0))
         self.h_chips = {}
         for key, label in (("todo", "To-do"), ("timer", "Timer"), ("prod", "Productive today")):
@@ -1075,12 +1102,14 @@ class App:
         done = sum(1 for it in items if it.get("done"))
         self.h_chips["todo"].config(text=f"{done}/{len(items)}" if items else "Add")
         if st["running"]:
-            self.h_btn.config(text="❚❚  Pause", bg="#f59e0b", activebackground="#d97706")
+            self.h_btn.config(text="❚❚  Pause")
+            self.h_btn.set_colors("#f59e0b", "#d97706")
         elif st["active"]:
-            self.h_btn.config(text="▶  Resume", bg=self.T["accent"], activebackground="#258a4e")
+            self.h_btn.config(text="▶  Resume")
+            self.h_btn.set_colors(self.T["accent"], "#258a4e")
         else:
-            self.h_btn.config(text="▶  Start focus", bg=self.T["accent"],
-                              activebackground="#258a4e")
+            self.h_btn.config(text="▶  Start focus")
+            self.h_btn.set_colors(self.T["accent"], "#258a4e")
 
     def set_theme(self, theme):
         self.theme = theme
@@ -1180,7 +1209,8 @@ class App:
         self.btn_pause = ttk.Button(row, text="⏸ Pause", command=self.on_pause)
         self.btn_pause.pack(side="left", padx=2)
         ttk.Button(row, text="⏹ Stop & save", command=self.on_stop).pack(side="left", padx=2)
-        self.mini_var = tk.BooleanVar(value=self.settings.data.get("mini_timer", True))
+        self.mini_var = tk.BooleanVar(value=self.settings.data.get("mini_timer",
+                                                                    SYSTEM != "Darwin"))
         ttk.Checkbutton(row, text="Floating timer", variable=self.mini_var,
                         command=self.toggle_mini).pack(side="left", padx=(12, 0))
         row2 = ttk.Frame(tf)
@@ -2309,8 +2339,9 @@ class MiniTimer:
         w.title("Focus timer")
         w.resizable(False, False)
         w.attributes("-topmost", True)
-        if SYSTEM == "Windows":
-            w.overrideredirect(True)            # clean bar without title bar
+        w.withdraw()
+        w.overrideredirect(True)                # clean bar without a title bar
+        w.deiconify()
         self.bg = "#1f2937"
         w.configure(bg=self.bg, padx=6, pady=4)
         F = app.F
@@ -2320,13 +2351,12 @@ class MiniTimer:
                              cursor="hand2")
         self.time = tk.Label(w, text="00:00:00", fg="white", bg=self.bg,
                              font=(F, 16, "bold"), width=8)
-        bstyle = dict(font=(F, 11, "bold"), width=3, relief="flat", bd=0,
-                      bg="#374151", fg="white", activebackground="#4b5563",
-                      activeforeground="white", cursor="hand2")
-        self.b_play = tk.Button(w, text="▶", command=self.toggle, **bstyle)
-        self.b_stop = tk.Button(w, text="■", command=self.stop, **bstyle)
-        self.b_open = tk.Button(w, text="⤢", command=app.show_main, **bstyle)
-        self.b_hide = tk.Button(w, text="✕", command=self.hide, **bstyle)
+        bstyle = dict(bg="#374151", hover="#4b5563", font=(F, 12, "bold"),
+                      padx=8, pady=3, width=2)
+        self.b_play = flat_button(w, "▶", self.toggle, **bstyle)
+        self.b_stop = flat_button(w, "■", self.stop, **bstyle)
+        self.b_open = flat_button(w, "⤢", app.show_main, **bstyle)
+        self.b_hide = flat_button(w, "✕", self.hide, **bstyle)
         for wid, pad in ((self.dot, 2), (self.task, 4), (self.time, 6),
                          (self.b_play, 2), (self.b_stop, 2), (self.b_open, 2),
                          (self.b_hide, 2)):
@@ -2401,6 +2431,22 @@ class MiniTimer:
             self.flash_until = time.time() + 4
             threading.Thread(target=self.app.tracker.snapshot, daemon=True).start()
             self.app.refresh_sessions()
+        self.update()
+
+    def toggle_popup(self, cx=None, y=None):
+        """Mac menu-bar click: show the bar just under the clock item, or hide it."""
+        w = self.win
+        if w.winfo_viewable():
+            w.withdraw()
+            return
+        w.update_idletasks()
+        if cx is not None and y is not None:
+            width = w.winfo_reqwidth()
+            x = max(4, min(int(cx - width / 2), w.winfo_screenwidth() - width - 4))
+            w.geometry(f"+{x}+{int(y)}")
+        w.deiconify()
+        w.attributes("-topmost", True)
+        w.lift()
         self.update()
 
     def hide(self):
@@ -2488,31 +2534,73 @@ class StatusBar:
     # ---------- macOS ----------
     def _mac_setup(self):
         import objc  # noqa: F401
-        from AppKit import (NSMenu, NSMenuItem, NSStatusBar,
-                            NSVariableStatusItemLength)
+        from AppKit import NSMenuItem, NSStatusBar, NSVariableStatusItemLength
         from Foundation import NSObject
         bar = self
 
         class FTTMenuTarget(NSObject):
             def act_(self, sender):
-                fn = bar._actions.get(int(sender.tag()))
-                if fn:
-                    bar.app.root.after(20, fn)
+                try:
+                    fn = bar._actions.get(int(sender.tag()))
+                    if fn:
+                        bar.app.root.after(30, fn)
+                except Exception as e:
+                    log_error(f"menu action: {e!r}")
 
-            def menuNeedsUpdate_(self, menu):
-                bar._mac_rebuild(menu)
+            def clicked_(self, sender):
+                try:
+                    from AppKit import NSApp
+                    ev = NSApp.currentEvent()
+                    right = False
+                    if ev is not None:
+                        right = ev.type() in (3, 4) or bool(ev.modifierFlags() & (1 << 18))
+                    if right:
+                        bar._mac_show_menu()
+                    else:
+                        bar.app.root.after(10, bar._mac_toggle_mini)
+                except Exception as e:
+                    log_error(f"status click: {e!r}")
 
         self._NSMenuItem = NSMenuItem
         self._actions = {}
         self._target = FTTMenuTarget.alloc().init()
         self.item = NSStatusBar.systemStatusBar().statusItemWithLength_(
             NSVariableStatusItemLength)
-        self.menu = NSMenu.alloc().init()
-        self.menu.setAutoenablesItems_(False)
-        self.menu.setDelegate_(self._target)
-        self.item.setMenu_(self.menu)
+        btn = self.item.button()
+        btn.setTarget_(self._target)
+        btn.setAction_("clicked:")
+        btn.sendActionOn_((1 << 2) | (1 << 4))        # left-up and right-up
+        btn.setToolTip_("Click: show/hide timer  ·  Right-click: menu")
         self._mac_set_title("● …")
         self.ok = True
+
+    def _mac_toggle_mini(self):
+        cx = y = None
+        try:
+            from AppKit import NSScreen
+            frame = self.item.button().window().frame()
+            screen_h = NSScreen.screens()[0].frame().size.height
+            cx = frame.origin.x + frame.size.width / 2
+            y = screen_h - frame.origin.y + 6
+        except Exception as e:
+            log_error(f"status position: {e!r}")
+        self.app.mini.toggle_popup(cx, y)
+
+    def _mac_show_menu(self):
+        try:
+            from AppKit import NSMenu
+            menu = NSMenu.alloc().init()
+            menu.setAutoenablesItems_(False)
+            self._mac_rebuild(menu)
+            self.item.setMenu_(menu)
+            self.item.button().performClick_(None)    # shows the menu until closed
+        except Exception as e:
+            log_error(f"show menu: {e!r}")
+        finally:
+            try:
+                self.item.setMenu_(None)
+            except Exception:
+                pass
 
     def _mac_set_title(self, text):
         btn = self.item.button() if hasattr(self.item, "button") else None
@@ -2537,7 +2625,7 @@ class StatusBar:
 
     def _mac_rebuild(self, menu):
         from AppKit import NSMenu, NSMenuItem
-        s = self.app.status_snapshot()
+        s = self.snap
         menu.removeAllItems()
         self._actions = {}
         self._mac_add(menu, s["header"], enabled=False)
@@ -2566,7 +2654,8 @@ class StatusBar:
         menu.addItem_(sub_item)
         self._mac_add(menu, "Add to-do…", self.app.quick_add_todo)
         menu.addItem_(NSMenuItem.separatorItem())
-        self._mac_add(menu, "Floating timer on top", self._mini, state=s["mini"])
+        self._mac_add(menu, "Show timer bar", lambda: self._mac_toggle_mini(),
+                      state=self.app.mini.win.winfo_viewable())
         self._mac_add(menu, "Open Focus Time Tracker", self.app.show_main)
         self._mac_add(menu, "Reports", lambda: self.app.goto_tab(1))
         menu.addItem_(NSMenuItem.separatorItem())
@@ -2664,6 +2753,14 @@ MAC_PERMISSION_TEXT = (
 
 
 def main():
+    os.makedirs(LOCAL_DIR, exist_ok=True)
+    try:
+        import faulthandler
+        faulthandler.enable(open(os.path.join(LOCAL_DIR, "crash.log"), "a"))
+    except Exception:
+        pass
+    sys.excepthook = lambda t, v, tb: log_error("".join(
+        __import__("traceback").format_exception(t, v, tb)))
     sock = claim_single_instance()
     if sock is None:
         return                       # already running; it was brought to front
@@ -2678,6 +2775,8 @@ def main():
         except Exception:
             pass
     root = tk.Tk()
+    root.report_callback_exception = lambda t, v, tb: log_error("".join(
+        __import__("traceback").format_exception(t, v, tb)))
     App(root, sock)
     root.mainloop()
 
