@@ -33,7 +33,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Focus Time Tracker"
-VERSION = "2.1"
+VERSION = "2.2"
 SYSTEM = platform.system()                    # "Windows", "Darwin", "Linux"
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 LOCAL_DIR = os.path.join(os.path.expanduser("~"), ".focus_time_tracker")
@@ -50,6 +50,14 @@ CAT_LABEL = {"Productive": "Productive", "Entertainment": "Entertainment",
 COLORS = {"Productive": "#2e9d5b", "Entertainment": "#e0533d",
           "Surfing": "#e5a823", "Other": "#7a86a1", "Idle": "#c9cdd6"}
 DISTRACTING = {"Entertainment", "Surfing"}
+THEMES = {
+    "light": dict(bg="#fafafa", card="#ffffff", fg="#1f2937", muted="#6b7280",
+                  grid="#eef0f4", header="#0f172a", header2="#1e293b",
+                  accent="#2e9d5b", line="#334155"),
+    "dark": dict(bg="#1c1c1c", card="#262626", fg="#f3f4f6", muted="#9ca3af",
+                 grid="#363636", header="#0b1220", header2="#16213a",
+                 accent="#34b36a", line="#93c5fd"),
+}
 BROWSER_PROCS = ["chrome", "msedge", "microsoft edge", "firefox", "brave",
                  "opera", "vivaldi", "safari", "arc", "chromium"]
 BROWSER_TITLE_PARTS = ["google chrome", "mozilla firefox", "microsoft edge",
@@ -895,15 +903,31 @@ class App:
             pass
         self.F = "Segoe UI" if SYSTEM == "Windows" else (
             "Helvetica Neue" if SYSTEM == "Darwin" else "DejaVu Sans")
+        self.theme = self.settings.data.get("theme", "light")
+        self.T = THEMES[self.theme]
+        self._themed_tk = []                 # plain tk widgets to recolour
+        self.has_svttk = False
+        try:
+            import sv_ttk
+            sv_ttk.set_theme(self.theme)
+            self.has_svttk = True
+        except Exception:
+            style = ttk.Style()
+            if "clam" in style.theme_names():
+                style.theme_use("clam")
+            style.configure("Accent.TButton", foreground="white",
+                            background=self.T["accent"])
+            style.map("Accent.TButton", background=[("active", "#258a4e")])
         style = ttk.Style()
-        if SYSTEM == "Windows":
-            style.theme_use("vista")
-        elif SYSTEM != "Darwin" and "clam" in style.theme_names():
-            style.theme_use("clam")
-        style.configure("Treeview", rowheight=24)
+        style.configure("Treeview", rowheight=28, font=(self.F, 10))
+        style.configure("Treeview.Heading", font=(self.F, 10, "bold"))
+        style.configure("TNotebook.Tab", padding=(14, 6), font=(self.F, 10))
+        style.configure("Card.TLabelframe.Label", font=(self.F, 10, "bold"))
+        root.configure(bg=self.T["bg"])
+        self._build_header()
 
         self.nb = ttk.Notebook(root)
-        self.nb.pack(fill="both", expand=True, padx=8, pady=8)
+        self.nb.pack(fill="both", expand=True, padx=12, pady=(8, 12))
         self._build_today()
         self._build_reports()
         self._build_sessions()
@@ -998,6 +1022,100 @@ class App:
             tree.bind("<Button-2>", popup)
             tree.bind("<Control-Button-1>", popup)
 
+    # ---------------- Header bar ----------------
+    def _build_header(self):
+        T, F = self.T, self.F
+        h = self.header = tk.Frame(self.root, bg=T["header"], height=72)
+        h.pack(fill="x")
+        h.pack_propagate(False)
+        left = tk.Frame(h, bg=T["header"])
+        left.pack(side="left", padx=18)
+        try:
+            self._hdr_icon = tk.PhotoImage(file=os.path.join(HERE, "icon.png")).subsample(6, 6)
+            tk.Label(left, image=self._hdr_icon, bg=T["header"]).pack(side="left", padx=(0, 10))
+        except Exception:
+            pass
+        tbox = tk.Frame(left, bg=T["header"])
+        tbox.pack(side="left")
+        tk.Label(tbox, text="Focus Time Tracker", fg="white", bg=T["header"],
+                 font=(F, 15, "bold")).pack(anchor="w")
+        self.h_date = tk.Label(tbox, text="", fg="#94a3b8", bg=T["header"], font=(F, 9))
+        self.h_date.pack(anchor="w")
+
+        right = tk.Frame(h, bg=T["header"])
+        right.pack(side="right", padx=18)
+        self.h_btn = tk.Button(right, text="▶  Start focus", command=lambda: self.mini.toggle(),
+                               font=(F, 11, "bold"), fg="white", bg=T["accent"],
+                               activebackground="#258a4e", activeforeground="white",
+                               relief="flat", bd=0, padx=16, pady=8, cursor="hand2")
+        self.h_btn.pack(side="right", padx=(12, 0))
+        self.h_chips = {}
+        for key, label in (("todo", "To-do"), ("timer", "Timer"), ("prod", "Productive today")):
+            chip = tk.Frame(right, bg=T["header2"], padx=14, pady=6)
+            chip.pack(side="right", padx=5)
+            tk.Label(chip, text=label.upper(), fg="#94a3b8", bg=T["header2"],
+                     font=(F, 7, "bold")).pack(anchor="w")
+            val = tk.Label(chip, text="—", fg="white", bg=T["header2"], font=(F, 13, "bold"))
+            val.pack(anchor="w")
+            self.h_chips[key] = val
+        self.h_chips["todo"].master.bind("<Button-1>", lambda e: self.goto_tab(4))
+        self.h_chips["todo"].bind("<Button-1>", lambda e: self.goto_tab(4))
+
+    def update_header(self):
+        st = self.tracker.timer_state()
+        self.h_date.config(text=datetime.now().strftime("%A, %d %B %Y  ·  %H:%M"))
+        self.h_chips["prod"].config(text=fmt_hm(getattr(self, "_today_prod", 0)),
+                                    fg="#86efac")
+        if st["active"]:
+            self.h_chips["timer"].config(text=fmt_hms(st["elapsed"]),
+                                         fg="white" if st["running"] else "#94a3b8")
+        else:
+            self.h_chips["timer"].config(text="Off", fg="#94a3b8")
+        items = self.todos.get(date.today().isoformat(), [])
+        done = sum(1 for it in items if it.get("done"))
+        self.h_chips["todo"].config(text=f"{done}/{len(items)}" if items else "Add")
+        if st["running"]:
+            self.h_btn.config(text="❚❚  Pause", bg="#f59e0b", activebackground="#d97706")
+        elif st["active"]:
+            self.h_btn.config(text="▶  Resume", bg=self.T["accent"], activebackground="#258a4e")
+        else:
+            self.h_btn.config(text="▶  Start focus", bg=self.T["accent"],
+                              activebackground="#258a4e")
+
+    def set_theme(self, theme):
+        self.theme = theme
+        self.T = THEMES[theme]
+        self.settings.data["theme"] = theme
+        self.settings.save()
+        if self.has_svttk:
+            import sv_ttk
+            sv_ttk.set_theme(theme)
+            style = ttk.Style()
+            style.configure("Treeview", rowheight=28, font=(self.F, 10))
+            style.configure("Treeview.Heading", font=(self.F, 10, "bold"))
+            style.configure("TNotebook.Tab", padding=(14, 6), font=(self.F, 10))
+            for tree in (self.todo_tree,):
+                tree.tag_configure("done", font=(self.F, 11, "overstrike"))
+        self.root.configure(bg=self.T["bg"])
+        self._recolor_tk()
+        self.refresh_slow()
+        self.refresh_today()
+
+    def _recolor_tk(self):
+        T = self.T
+        for w, kind in self._themed_tk:
+            try:
+                if kind == "canvas":
+                    w.configure(bg=T["card"])
+                elif kind == "listbox":
+                    w.configure(bg=T["card"], fg=T["fg"], selectbackground=T["accent"],
+                                selectforeground="white", highlightthickness=1,
+                                highlightbackground=T["grid"], relief="flat", bd=0)
+                elif kind == "label":
+                    w.configure(bg=T["bg"])
+            except tk.TclError:
+                pass
+
     # ---------------- Today ----------------
     def _build_today(self):
         f = ttk.Frame(self.nb, padding=10)
@@ -1043,12 +1161,13 @@ class App:
         self.lbl_now_cat = ttk.Label(right, text="", font=(F, 9))
         self.lbl_now_cat.pack(anchor="e")
         self.btn_now_prod = ttk.Button(right, text="✅ Count this as productive",
-                                       command=self.mark_current_productive)
+                                       command=self.mark_current_productive,
+                                       style="Accent.TButton")
         self.btn_now_prod.pack(anchor="e", pady=(3, 0))
         self.lbl_sync = ttk.Label(right, text="", font=(F, 8), foreground="#777")
         self.lbl_sync.pack(anchor="e", pady=(3, 0))
 
-        tf = ttk.LabelFrame(f, text=" Focus timer ", padding=10)
+        tf = ttk.LabelFrame(style="Card.TLabelframe", master=f, text=" Focus timer ", padding=10)
         tf.pack(fill="x", pady=10)
         row = ttk.Frame(tf)
         row.pack(fill="x")
@@ -1057,7 +1176,7 @@ class App:
         self.task_box = ttk.Combobox(row, textvariable=self.task_var, width=42)
         self.task_box.pack(side="left", padx=8)
         self.task_box.bind("<Return>", lambda e: self.on_start())
-        ttk.Button(row, text="▶ Start", command=self.on_start).pack(side="left", padx=2)
+        ttk.Button(row, text="▶ Start", command=self.on_start, style="Accent.TButton").pack(side="left", padx=2)
         self.btn_pause = ttk.Button(row, text="⏸ Pause", command=self.on_pause)
         self.btn_pause.pack(side="left", padx=2)
         ttk.Button(row, text="⏹ Stop & save", command=self.on_stop).pack(side="left", padx=2)
@@ -1073,12 +1192,13 @@ class App:
 
         mid = ttk.Frame(f)
         mid.pack(fill="both", expand=True)
-        cf = ttk.LabelFrame(mid, text=" Time by category ", padding=8)
+        cf = ttk.LabelFrame(style="Card.TLabelframe", master=mid, text=" Time by category ", padding=8)
         cf.pack(side="left", fill="y")
         self.cat_canvas = tk.Canvas(cf, width=340, height=210, highlightthickness=0,
-                                    bg=self._bg())
+                                    bg=self.T["card"])
+        self._themed_tk.append((self.cat_canvas, "canvas"))
         self.cat_canvas.pack()
-        lf = ttk.LabelFrame(mid, text=" Websites & apps today — right-click to "
+        lf = ttk.LabelFrame(style="Card.TLabelframe", master=mid, text=" Websites & apps today — right-click to "
                             "add to your productive list ", padding=6)
         lf.pack(side="left", fill="both", expand=True, padx=(10, 0))
         self.top_tree = self._tree(lf, [("name", "Website / app", 230),
@@ -1094,12 +1214,14 @@ class App:
         for c in CATEGORIES:
             v = totals.get(c, 0)
             canvas.create_text(4, y + 12, text=CAT_LABEL[c], anchor="w",
-                               font=(self.F, 9))
+                               font=(self.F, 9), fill=self.T["fg"])
             bw = int((width - 210) * v / mx)
+            canvas.create_rectangle(140, y + 3, width - 70, y + 21,
+                                    fill=self.T["grid"], outline="")
             canvas.create_rectangle(140, y + 3, 140 + max(bw, 2), y + 21,
                                     fill=COLORS[c], outline="")
             canvas.create_text(width - 4, y + 12, text=fmt_hm(v), anchor="e",
-                               font=(self.F, 10, "bold"))
+                               font=(self.F, 10, "bold"), fill=self.T["fg"])
             y += 38
 
     # ---- list editing ----
@@ -1163,13 +1285,14 @@ class App:
         ttk.Button(bar, text="Export CSV", command=self.export_csv).pack(side="right")
         self.lbl_summary = ttk.Label(f, text="", font=(self.F, 10), justify="left")
         self.lbl_summary.pack(anchor="w", pady=(8, 4))
-        self.chart = tk.Canvas(f, height=240, highlightthickness=0, bg="white")
+        self.chart = tk.Canvas(f, height=240, highlightthickness=0, bg=self.T["card"])
+        self._themed_tk.append((self.chart, "canvas"))
         self.chart.pack(fill="x")
         self.chart.bind("<Configure>", lambda e: self.nb.index("current") == 1
                         and self.refresh_reports())
         low = ttk.Frame(f)
         low.pack(fill="both", expand=True, pady=(8, 0))
-        a = ttk.LabelFrame(low, text=" Websites & apps (right-click to re-categorise) ",
+        a = ttk.LabelFrame(style="Card.TLabelframe", master=low, text=" Websites & apps (right-click to re-categorise) ",
                            padding=6)
         a.pack(side="left", fill="both", expand=True)
         self.rep_top = self._tree(a, [("name", "Website / app", 200),
@@ -1177,7 +1300,7 @@ class App:
                                       ("clicks", "Clicks", 60), ("keys", "Keys", 60)],
                                   height=8)
         self._context_menu(self.rep_top)
-        b = ttk.LabelFrame(low, text=" By computer & task ", padding=6)
+        b = ttk.LabelFrame(style="Card.TLabelframe", master=low, text=" By computer & task ", padding=6)
         b.pack(side="left", fill="both", expand=True, padx=(10, 0))
         self.rep_dev = self._tree(b, [("name", "Computer / task", 180),
                                       ("prod", "Productive", 80),
@@ -1216,8 +1339,8 @@ class App:
         for i in range(5):
             yv = mx * i / 4
             y = bottom - plot_h * i / 4
-            c.create_line(left, y, W - right, y, fill="#eceef2")
-            c.create_text(left - 6, y, anchor="e", fill="#888", font=(self.F, 8),
+            c.create_line(left, y, W - right, y, fill=self.T["grid"])
+            c.create_text(left - 6, y, anchor="e", fill=self.T["muted"], font=(self.F, 8),
                           text=f"{int(yv / 60)}m" if kind == "Day" else f"{yv / 3600:.0f}h")
         pts = []
         amx = max([activity.get(k, 0) for _, k in buckets] + [1])
@@ -1234,20 +1357,20 @@ class App:
             if kind == "Day" or k <= date.today().isoformat():
                 pts.append(((x0 + x1) / 2, bottom - plot_h * activity.get(k, 0) / amx))
             if len(buckets) <= 14 or i % 2 == 0:
-                c.create_text((x0 + x1) / 2, bottom + 12, text=lab, fill="#555",
+                c.create_text((x0 + x1) / 2, bottom + 12, text=lab, fill=self.T["muted"],
                               font=(self.F, 8))
         if amx > 1 and len(pts) > 1:
-            c.create_line(*[v for p in pts for v in p], fill="#2b3a67", width=2)
-            c.create_text(W - right + 6, top, anchor="nw", fill="#2b3a67",
+            c.create_line(*[v for p in pts for v in p], fill=self.T["line"], width=2)
+            c.create_text(W - right + 6, top, anchor="nw", fill=self.T["line"],
                           font=(self.F, 8), text=f"{fmt_n(amx)}\nclicks+\nkeys")
         lx = left
         for s in stack:
             c.create_rectangle(lx, 4, lx + 10, 14, fill=COLORS[s], outline="")
-            c.create_text(lx + 14, 9, text=CAT_LABEL[s], anchor="w", font=(self.F, 8))
+            c.create_text(lx + 14, 9, text=CAT_LABEL[s], anchor="w", font=(self.F, 8), fill=self.T["fg"])
             lx += 130
-        c.create_line(lx, 9, lx + 14, 9, fill="#2b3a67", width=2)
+        c.create_line(lx, 9, lx + 14, 9, fill=self.T["line"], width=2)
         c.create_text(lx + 18, 9, text="Clicks + keystrokes", anchor="w",
-                      font=(self.F, 8))
+                      font=(self.F, 8), fill=self.T["fg"])
 
     def refresh_reports(self):
         kind = self.period_kind.get()
@@ -1421,7 +1544,7 @@ class App:
         ent = ttk.Entry(add, textvariable=self.todo_var, font=(F, 11))
         ent.pack(side="left", fill="x", expand=True)
         ent.bind("<Return>", lambda e: self.add_todo())
-        ttk.Button(add, text="＋ Add task", command=self.add_todo).pack(side="left", padx=4)
+        ttk.Button(add, text="＋ Add task", command=self.add_todo, style="Accent.TButton").pack(side="left", padx=4)
 
         frame = ttk.Frame(f)
         frame.pack(fill="both", expand=True)
@@ -1600,7 +1723,7 @@ class App:
         self.nb.add(outer, text="  My lists & settings  ")
         F = self.F
 
-        lf = ttk.LabelFrame(outer, text=" What counts as productive — ONLY these ",
+        lf = ttk.LabelFrame(style="Card.TLabelframe", master=outer, text=" What counts as productive — ONLY these ",
                             padding=10)
         lf.pack(fill="both", expand=True)
         ttk.Label(lf, wraplength=1000, justify="left", font=(F, 9), text=(
@@ -1616,8 +1739,12 @@ class App:
                                   ("surfing", "Surfing", COLORS["Surfing"])):
             col = ttk.Frame(cols)
             col.pack(side="left", fill="both", expand=True, padx=4)
-            tk.Label(col, text=title, fg=color, font=(F, 10, "bold")).pack(anchor="w")
-            box = tk.Listbox(col, height=9, activestyle="none", exportselection=False)
+            hl = tk.Label(col, text=title, fg=color, font=(F, 10, "bold"), bg=self.T["bg"])
+            hl.pack(anchor="w")
+            self._themed_tk.append((hl, "label"))
+            box = tk.Listbox(col, height=9, activestyle="none", exportselection=False,
+                             font=(F, 10))
+            self._themed_tk.append((box, "listbox"))
             box.pack(fill="both", expand=True)
             r = ttk.Frame(col)
             r.pack(fill="x", pady=(4, 0))
@@ -1636,7 +1763,7 @@ class App:
 
         bottom = ttk.Frame(outer)
         bottom.pack(fill="x", pady=(8, 0))
-        sf = ttk.LabelFrame(bottom, text=" Combine your computers ", padding=10)
+        sf = ttk.LabelFrame(style="Card.TLabelframe", master=bottom, text=" Combine your computers ", padding=10)
         sf.pack(side="left", fill="both")
         ttk.Label(sf, wraplength=480, justify="left", font=(F, 9), text=(
             "Choose the SAME Google Drive / OneDrive / Dropbox folder on your Windows "
@@ -1657,7 +1784,7 @@ class App:
         self.lbl_devices = ttk.Label(sf, text="", foreground="#555", font=(F, 9))
         self.lbl_devices.pack(anchor="w", pady=(4, 0))
 
-        gf = ttk.LabelFrame(bottom, text=" Goals & behaviour ", padding=10)
+        gf = ttk.LabelFrame(style="Card.TLabelframe", master=bottom, text=" Goals & behaviour ", padding=10)
         gf.pack(side="left", fill="both", expand=True, padx=(10, 0))
         cfg = self.tracker.cfg
         self.goal_var = tk.DoubleVar(value=cfg.get("daily_goal_hours", 6))
@@ -1758,7 +1885,7 @@ class App:
             win.destroy()
             if SYSTEM == "Darwin":
                 messagebox.showinfo(APP_NAME, MAC_PERMISSION_TEXT)
-        ttk.Button(win, text="Save & start tracking", command=done).pack(pady=14)
+        ttk.Button(win, text="Save & start tracking", command=done, style="Accent.TButton").pack(pady=14)
 
     def choose_sync(self):
         d = filedialog.askdirectory(title="Choose a folder in Google Drive / OneDrive / Dropbox")
@@ -1958,6 +2085,7 @@ class App:
                 self.mini.update()
             if getattr(self, "statusbar", None) is not None:
                 self.statusbar.update()
+            self.update_header()
             if self.show_requested:
                 self.show_requested = False
                 self.root.deiconify()
@@ -2109,6 +2237,11 @@ class App:
         for i, name in enumerate(["Today", "Reports", "Focus sessions",
                                   "My lists & settings", "To-do"]):
             view.add_command(label=name, command=lambda i=i: self.goto_tab(i))
+        view.add_separator()
+        self.dark_var = tk.BooleanVar(value=self.theme == "dark")
+        view.add_checkbutton(label="Dark mode", variable=self.dark_var,
+                             command=lambda: self.set_theme(
+                                 "dark" if self.dark_var.get() else "light"))
         m.add_cascade(label="View", menu=view)
         self.root.config(menu=m)
         mod = "Command" if SYSTEM == "Darwin" else "Control"

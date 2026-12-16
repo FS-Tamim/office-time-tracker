@@ -32,8 +32,8 @@ fi
 echo "  Using Python: $PY"
 
 echo "  Adding menu-bar support..."
-"$PY" -m pip install --user --quiet pyobjc-framework-Cocoa >/dev/null 2>&1 || \
-  "$PY" -m pip install --user --quiet --break-system-packages pyobjc-framework-Cocoa >/dev/null 2>&1
+"$PY" -m pip install --user --quiet pyobjc-framework-Cocoa sv-ttk >/dev/null 2>&1 || \
+  "$PY" -m pip install --user --quiet --break-system-packages pyobjc-framework-Cocoa sv-ttk >/dev/null 2>&1
 pkill -f "FocusTimeTracker.pyw" >/dev/null 2>&1
 mkdir -p "$SUP"
 cp "$SRC/FocusTimeTracker.pyw" "$SRC/icon.png" "$SUP/"

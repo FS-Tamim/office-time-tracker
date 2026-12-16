@@ -2,6 +2,8 @@
 import os
 import sys
 
+from PyInstaller.utils.hooks import collect_data_files
+
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 IS_MAC = sys.platform == "darwin"
 TARGET_ARCH = os.environ.get("FTT_TARGET_ARCH") or None
@@ -9,9 +11,10 @@ TARGET_ARCH = os.environ.get("FTT_TARGET_ARCH") or None
 a = Analysis(
     [os.path.join(ROOT, "FocusTimeTracker.pyw")],
     pathex=[ROOT],
-    datas=[(os.path.join(ROOT, "icon.png"), "."), (os.path.join(ROOT, "icon.ico"), ".")],
-    hiddenimports=(["pystray._win32", "PIL.Image"] if sys.platform == "win32"
-                   else ["AppKit", "Foundation", "objc"] if IS_MAC else []),
+    datas=[(os.path.join(ROOT, "icon.png"), "."), (os.path.join(ROOT, "icon.ico"), ".")]
+          + collect_data_files("sv_ttk"),
+    hiddenimports=["sv_ttk"] + (["pystray._win32", "PIL.Image"] if sys.platform == "win32"
+                                else ["AppKit", "Foundation", "objc"] if IS_MAC else []),
     excludes=["numpy", "matplotlib", "pandas", "unittest", "pydoc"],
     noarchive=False,
 )
@@ -38,10 +41,10 @@ if IS_MAC:
         name="Focus Time Tracker.app",
         icon=os.path.join(ROOT, "packaging", "AppIcon.icns"),
         bundle_identifier="com.focustimetracker.app",
-        version="2.1",
+        version="2.2",
         info_plist={
             "CFBundleDisplayName": "Focus Time Tracker",
-            "CFBundleShortVersionString": "2.1",
+            "CFBundleShortVersionString": "2.2",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
             "NSAppleEventsUsageDescription":

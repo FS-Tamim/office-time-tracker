@@ -72,7 +72,7 @@ Copy-Item (Join-Path $src "icon.png") $dest -Force
 Copy-Item (Join-Path $src "windows\uninstall.ps1") $dest -Force
 
 Write-Host "  Adding the system-tray icon support..."
-& $python -m pip install --user --quiet --disable-pip-version-check pystray pillow 2>$null | Out-Null
+& $python -m pip install --user --quiet --disable-pip-version-check pystray pillow sv-ttk 2>$null | Out-Null
 
 $pythonw = Join-Path (Split-Path $python) "pythonw.exe"
 if (-not (Test-Path $pythonw)) { $pythonw = $python }
