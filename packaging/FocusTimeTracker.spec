@@ -41,10 +41,10 @@ if IS_MAC:
         name="Focus Time Tracker.app",
         icon=os.path.join(ROOT, "packaging", "AppIcon.icns"),
         bundle_identifier="com.focustimetracker.app",
-        version="2.4",
+        version="2.5",
         info_plist={
             "CFBundleDisplayName": "Focus Time Tracker",
-            "CFBundleShortVersionString": "2.4",
+            "CFBundleShortVersionString": "2.5",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
             "NSAppleEventsUsageDescription":

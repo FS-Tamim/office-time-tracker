@@ -61,6 +61,22 @@ jobs:
           pgrep -f -- "--menubar" || { echo "MENU-BAR HELPER NOT RUNNING"; exit 1; }
           if grep -qi "helper" ~/.focus_time_tracker/error.log 2>/dev/null; then echo "HELPER ERROR"; exit 1; fi
           pkill -f FocusTimeTracker || true
+      - name: Save smoke-test logs to the ci-logs branch
+        if: always()
+        run: |
+          mkdir -p /tmp/ci && cd /tmp/ci
+          git init -q && git checkout -q -b ci-logs
+          {
+            echo "run: ${{ github.run_id }}  commit: ${{ github.sha }}"
+            echo "--- processes"; pgrep -fl FocusTimeTracker || true
+            for f in error.log crash.log menubar.log; do echo "--- $f"; cat ~/.focus_time_tracker/$f 2>/dev/null || echo "(none)"; done
+            echo "--- direct helper run (10 s)"
+            ( "$GITHUB_WORKSPACE/dist/Focus Time Tracker.app/Contents/MacOS/FocusTimeTracker" --menubar > helper_out.txt 2>&1 & echo $! > hp; sleep 10; kill $(cat hp) 2>/dev/null; true )
+            cat helper_out.txt 2>/dev/null; cat ~/.focus_time_tracker/error.log 2>/dev/null | tail -40
+          } > mac-smoke.log 2>&1
+          git add mac-smoke.log
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "mac smoke log ${{ github.run_id }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-logs
       - name: Make dmg
         run: |
           mkdir -p dmg && cp -R "dist/Focus Time Tracker.app" dmg/ && ln -s /Applications dmg/Applications
@@ -105,8 +121,8 @@ jobs:
       - run: ls -la out
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: desktop-v2.4
-          name: Focus Time Tracker 2.4 - desktop installers
+          tag_name: desktop-v2.5
+          name: Focus Time Tracker 2.5 - desktop installers
           target_commitish: ${{ github.sha }}
           make_latest: false
           body: |

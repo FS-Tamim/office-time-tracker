@@ -33,7 +33,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Focus Time Tracker"
-VERSION = "2.4"
+VERSION = "2.5"
 SYSTEM = platform.system()                    # "Windows", "Darwin", "Linux"
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 LOCAL_DIR = os.path.join(os.path.expanduser("~"), ".focus_time_tracker")
@@ -2797,7 +2797,11 @@ class StatusBar:
         try:
             if SYSTEM == "Darwin":
                 if self.helper.poll() is not None and not getattr(self, "_quitting", False):
-                    self._mac_start_helper()          # restart helper if it died
+                    self._restarts = getattr(self, "_restarts", 0) + 1
+                    if self._restarts <= 3:
+                        self._mac_start_helper()      # restart helper if it died
+                    elif self._restarts == 4:
+                        log_error("menu-bar helper keeps stopping; see menubar.log")
             elif SYSTEM == "Windows":
                 tip = self.snap["title"] + (f" — {self.snap['task']}" if self.snap["task"] else "")
                 self.icon.title = f"{APP_NAME}\n{tip}"[:127]

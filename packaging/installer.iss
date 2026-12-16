@@ -1,6 +1,6 @@
 ; Inno Setup script - builds FocusTimeTracker-Setup.exe (per-user, no admin needed)
 #define AppName "Focus Time Tracker"
-#define AppVer "2.4"
+#define AppVer "2.5"
 #define AppExe "FocusTimeTracker.exe"
 
 [Setup]
