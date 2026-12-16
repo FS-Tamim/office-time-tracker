@@ -33,7 +33,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Focus Time Tracker"
-VERSION = "2.3"
+VERSION = "2.4"
 SYSTEM = platform.system()                    # "Windows", "Darwin", "Linux"
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 LOCAL_DIR = os.path.join(os.path.expanduser("~"), ".focus_time_tracker")
@@ -887,6 +887,10 @@ def shift_anchor(kind, anchor, step):
 def claim_single_instance():
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
+        if SYSTEM == "Windows":
+            s.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", -5), 1)
+        else:      # allow re-binding right after a quit (TIME_WAIT); a live owner still blocks
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.bind(("127.0.0.1", INSTANCE_PORT))
         s.listen(2)
         return s
@@ -915,6 +919,8 @@ class App:
         self.anchor = date.today()
         self._tick = 0
         self.show_requested = False
+        self.cmd_queue = []
+        self._snap_cache = {}
         if server_sock is not None:
             threading.Thread(target=self._listen, args=(server_sock,),
                              daemon=True).start()
@@ -983,6 +989,15 @@ class App:
 
     def _drain_loop(self):
         self.statusbar.drain()
+        while self.cmd_queue:
+            cmd = self.cmd_queue.pop(0)
+            try:
+                self._run_command(cmd)
+                snap = self.status_snapshot()
+                snap["mini_visible"] = bool(self.mini.win.winfo_viewable())
+                self._snap_cache = snap
+            except Exception as e:
+                log_error(f"command {cmd!r}: {e!r}")
         self.root.after(150, self._drain_loop)
 
     def show_main(self):
@@ -997,13 +1012,57 @@ class App:
             self.mini.hide()
 
     def _listen(self, sock):
+        """Local commands: from a second launch ('show') and from the Mac menu-bar helper."""
         while True:
             try:
                 c, _ = sock.accept()
-                c.close()
-                self.show_requested = True
             except OSError:
                 return
+            try:
+                c.settimeout(1.5)
+                data = b""
+                while not data.endswith(b"\n") and len(data) < 4096:
+                    chunk = c.recv(1024)
+                    if not chunk:
+                        break
+                    data += chunk
+                cmd = data.decode("utf-8", "ignore").strip()
+                if cmd == "status":
+                    c.sendall(json.dumps(self._snap_cache).encode("utf-8"))
+                elif cmd in ("", "show"):
+                    self.show_requested = True
+                else:
+                    self.cmd_queue.append(cmd)
+            except Exception as e:
+                log_error(f"listen: {e!r}")
+            finally:
+                try:
+                    c.close()
+                except OSError:
+                    pass
+
+    def _run_command(self, cmd):
+        parts = cmd.split()
+        name, args = parts[0], parts[1:]
+        if name == "toggle":
+            self.mini.toggle()
+        elif name == "stop":
+            self.mini.stop()
+        elif name == "mini":
+            if len(args) == 2:
+                self.mini.toggle_popup(float(args[0]), float(args[1]))
+            else:
+                self.mini.toggle_popup()
+        elif name == "main":
+            self.show_main()
+        elif name == "tab" and args:
+            self.goto_tab(int(args[0]))
+        elif name == "todo" and args:
+            self.toggle_todo_today(int(args[0]))
+        elif name == "addtodo":
+            self.goto_tab(4)
+        elif name == "quit":
+            self.quit_app()
 
     # ---------------- shared widgets ----------------
     def _tree(self, parent, cols, height=10):
@@ -2115,6 +2174,12 @@ class App:
                 self.mini.update()
             if getattr(self, "statusbar", None) is not None:
                 self.statusbar.update()
+            try:
+                snap = self.status_snapshot()
+                snap["mini_visible"] = bool(self.mini.win.winfo_viewable())
+                self._snap_cache = snap
+            except Exception:
+                pass
             self.update_header()
             if self.show_requested:
                 self.show_requested = False
@@ -2500,7 +2565,7 @@ class StatusBar:
         self.snap = app.status_snapshot()
         try:
             if SYSTEM == "Darwin":
-                self._mac_setup()
+                self._mac_start_helper()
             elif SYSTEM == "Windows":
                 self._win_setup()
         except Exception as e:           # library missing -> app works without it
@@ -2531,7 +2596,19 @@ class StatusBar:
         self.app.mini_var.set(not self.app.mini_var.get())
         self.app.toggle_mini()
 
-    # ---------- macOS ----------
+    # ---------- macOS: separate helper process owns the menu-bar item ----------
+    def _mac_start_helper(self):
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--menubar"]
+        else:
+            cmd = [sys.executable, os.path.abspath(__file__), "--menubar"]
+        self.helper = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL,
+                                       stderr=open(os.path.join(LOCAL_DIR, "menubar.log"), "a"))
+        self.mac_helper = True
+        self.ok = True
+
+    # (old in-process version, no longer used)
     def _mac_setup(self):
         import objc  # noqa: F401
         from AppKit import NSMenuItem, NSStatusBar, NSVariableStatusItemLength
@@ -2719,7 +2796,8 @@ class StatusBar:
         self.snap = self.app.status_snapshot()
         try:
             if SYSTEM == "Darwin":
-                self._mac_set_title(self.snap["title"])
+                if self.helper.poll() is not None and not getattr(self, "_quitting", False):
+                    self._mac_start_helper()          # restart helper if it died
             elif SYSTEM == "Windows":
                 tip = self.snap["title"] + (f" — {self.snap['task']}" if self.snap["task"] else "")
                 self.icon.title = f"{APP_NAME}\n{tip}"[:127]
@@ -2736,10 +2814,146 @@ class StatusBar:
             if SYSTEM == "Windows" and self.ok:
                 self.icon.stop()
             elif SYSTEM == "Darwin" and self.ok:
-                from AppKit import NSStatusBar
-                NSStatusBar.systemStatusBar().removeStatusItem_(self.item)
+                self._quitting = True
+                self.helper.terminate()
         except Exception:
             pass
+
+
+# --------------------------------------------------------------------------
+# macOS menu-bar helper (runs as its own small process: "--menubar")
+# --------------------------------------------------------------------------
+def _send(cmd, want_reply=False):
+    try:
+        c = socket.create_connection(("127.0.0.1", INSTANCE_PORT), timeout=1.5)
+        c.sendall((cmd + "\n").encode("utf-8"))
+        data = b""
+        if want_reply:
+            while True:
+                chunk = c.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        c.close()
+        return json.loads(data.decode("utf-8")) if want_reply and data else True
+    except Exception:
+        return None
+
+
+def run_menubar_helper():
+    import objc  # noqa: F401
+    from AppKit import (NSApplication, NSMenu, NSMenuItem, NSScreen, NSStatusBar,
+                        NSVariableStatusItemLength)
+    from Foundation import NSObject, NSTimer
+
+    app = NSApplication.sharedApplication()
+    app.setActivationPolicy_(1)                 # accessory: no Dock icon
+
+    class Helper(NSObject):
+        def init(self):
+            self = objc.super(Helper, self).init()
+            self.snap = {}
+            self.misses = 0
+            self.cmds = {}
+            self.item = NSStatusBar.systemStatusBar().statusItemWithLength_(
+                NSVariableStatusItemLength)
+            btn = self.item.button()
+            btn.setTitle_("● …")
+            btn.setTarget_(self)
+            btn.setAction_("clicked:")
+            btn.sendActionOn_((1 << 2) | (1 << 4))     # left-up, right-up
+            btn.setToolTip_("Click: show/hide timer  ·  Right-click: menu")
+            return self
+
+        def tick_(self, timer):
+            snap = _send("status", want_reply=True)
+            if snap is None:
+                self.misses += 1
+                if self.misses > 8:                   # main app is gone
+                    NSApplication.sharedApplication().terminate_(None)
+                return
+            self.misses = 0
+            if snap:
+                self.snap = snap
+                self.item.button().setTitle_(snap.get("title", "●"))
+
+        def clicked_(self, sender):
+            try:
+                ev = NSApplication.sharedApplication().currentEvent()
+                right = ev is not None and (ev.type() in (3, 4) or
+                                            bool(ev.modifierFlags() & (1 << 18)))
+                if right:
+                    self.showMenu()
+                else:
+                    frame = self.item.button().window().frame()
+                    screen_h = NSScreen.screens()[0].frame().size.height
+                    cx = frame.origin.x + frame.size.width / 2
+                    y = screen_h - frame.origin.y + 6
+                    _send(f"mini {cx:.0f} {y:.0f}")
+            except Exception as e:
+                log_error(f"helper click: {e!r}")
+
+        def act_(self, sender):
+            cmd = self.cmds.get(int(sender.tag()))
+            if cmd:
+                _send(cmd)
+
+        @objc.python_method
+        def add(self, menu, title, cmd=None, state=None):
+            it = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                title, "act:" if cmd else None, "")
+            if cmd:
+                tag = len(self.cmds) + 1
+                self.cmds[tag] = cmd
+                it.setTag_(tag)
+                it.setTarget_(self)
+            it.setEnabled_(bool(cmd))
+            if state is not None:
+                it.setState_(1 if state else 0)
+            menu.addItem_(it)
+
+        @objc.python_method
+        def showMenu(self):
+            s = self.snap or {}
+            self.cmds = {}
+            menu = NSMenu.alloc().init()
+            menu.setAutoenablesItems_(False)
+            self.add(menu, s.get("header", "Focus Time Tracker"))
+            if s.get("task"):
+                self.add(menu, ("⏱ " if s.get("running") else "⏸ ") + s["task"][:45])
+            menu.addItem_(NSMenuItem.separatorItem())
+            self.add(menu, s.get("toggle_label", "Start timer…"), "toggle")
+            self.add(menu, "Stop & save session", "stop" if s.get("active") else None)
+            self.add(menu, "Show timer bar", "mini", state=s.get("mini_visible", False))
+            menu.addItem_(NSMenuItem.separatorItem())
+            todos = s.get("todos", [])
+            done = sum(1 for _, d in todos if d)
+            sub_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                f"To-do today ({done}/{len(todos)})", None, "")
+            sub = NSMenu.alloc().init()
+            sub.setAutoenablesItems_(False)
+            for i, (text, d) in enumerate(todos):
+                self.add(sub, text[:60], f"todo {i}", state=d)
+            if not todos:
+                self.add(sub, "No tasks yet")
+            sub.addItem_(NSMenuItem.separatorItem())
+            self.add(sub, "Open / add to-dos…", "addtodo")
+            sub_item.setSubmenu_(sub)
+            menu.addItem_(sub_item)
+            menu.addItem_(NSMenuItem.separatorItem())
+            self.add(menu, "Open Focus Time Tracker", "main")
+            self.add(menu, "Reports", "tab 1")
+            menu.addItem_(NSMenuItem.separatorItem())
+            self.add(menu, "Quit (stop tracking)", "quit")
+            self.item.setMenu_(menu)
+            self.item.button().performClick_(None)
+            self.item.setMenu_(None)
+
+    helper = Helper.alloc().init()
+    NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+        1.0, helper, "tick:", None, True)
+    helper.tick_(None)
+    app.run()
 
 
 MAC_PERMISSION_TEXT = (
@@ -2754,6 +2968,12 @@ MAC_PERMISSION_TEXT = (
 
 def main():
     os.makedirs(LOCAL_DIR, exist_ok=True)
+    if "--menubar" in sys.argv:
+        try:
+            run_menubar_helper()
+        except Exception:
+            log_error("menubar helper:\n" + __import__("traceback").format_exc())
+        return
     try:
         import faulthandler
         faulthandler.enable(open(os.path.join(LOCAL_DIR, "crash.log"), "a"))
