@@ -33,7 +33,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_NAME = "Focus Time Tracker"
-VERSION = "2.5"
+VERSION = "2.6"
 SYSTEM = platform.system()                    # "Windows", "Darwin", "Linux"
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 LOCAL_DIR = os.path.join(os.path.expanduser("~"), ".focus_time_tracker")
@@ -108,6 +108,8 @@ DEFAULT_CONFIG = {
     "surfing": ["facebook", "instagram", "reddit", "twitter", " / x",
                 "pinterest", "quora", "prothom alo", "prothomalo", "bdnews24",
                 "the daily star", "linkedin", "whatsapp", "messenger"],
+    "deleted": [],            # [{"label", "from", "to"}] history removed by the user
+    "ignored": [],            # sites/apps never tracked
     "no_idle_when_title_has": ["youtube", "netflix", "prime video", "hoichoi",
                                "chorki", "zoom", "google meet",
                                "microsoft teams", "vlc", "media player",
@@ -265,6 +267,19 @@ def categorize(app, title, cfg):
     if is_browser(app):
         return "Surfing"
     return "Other"
+
+
+def deleted_index(cfg):
+    idx = {}
+    for d in cfg.get("deleted", []):
+        idx.setdefault(str(d.get("label", "")).lower(), []).append(
+            (d.get("from", "0000-00-00"), d.get("to", "9999-12-31")))
+    return idx
+
+
+def is_deleted(idx, label, day):
+    ranges = idx.get((label or "").lower())
+    return bool(ranges) and any(a <= day <= b for a, b in ranges)
 
 
 _SEP = re.compile(r"\s+[-–—|]\s+")
@@ -671,7 +686,10 @@ class Store:
             "WHERE day BETWEEN ? AND ? "
             "GROUP BY device, day, task, app, title, label, category='Idle'", (s, e))
         cache, out = {}, []
+        dele = deleted_index(cfg)
         for dev, day, task, app, title, label, idle, sec, cl, ky in raw:
+            if dele and is_deleted(dele, label, day):
+                continue
             if idle:
                 cat = "Idle"
             else:
@@ -685,9 +703,12 @@ class Store:
 
     def day_segments(self, day, cfg):
         out, cache = [], {}
-        for st, en, app, title, cat, cl, ky in self.query(
-                "SELECT start, end, app, title, category, clicks, keys FROM segments "
-                "WHERE day=?", (day,)):
+        dele = deleted_index(cfg)
+        for st, en, app, title, cat, cl, ky, label in self.query(
+                "SELECT start, end, app, title, category, clicks, keys, label "
+                "FROM segments WHERE day=?", (day,)):
+            if dele and is_deleted(dele, label, day):
+                continue
             if cat != "Idle":
                 k = (app, title)
                 cat = cache.get(k) or cache.setdefault(
@@ -813,6 +834,15 @@ class Tracker(threading.Thread):
         clicks, keys = self.inputs.take()
         category = categorize(app, title, cfg)
         label = make_label(app, title) if (app or title) else "Desktop"
+        ignored = [x.lower() for x in cfg.get("ignored", [])]
+        if ignored and (label.lower() in ignored or
+                        any(" + " not in x and len(x) > 2 and x in f"{app} | {title}".lower()
+                            for x in ignored)):
+            with self.lock:
+                self.now = {"app": "", "label": "Not tracked", "title": "",
+                            "category": "Other"}
+            self.current = None
+            return
         low = f"{app} {title}".lower()
         if (idle >= float(cfg.get("idle_minutes", 2)) * 60 and not clicks and not keys
                 and not any(k in low for k in cfg.get("no_idle_when_title_has", []))):
@@ -982,6 +1012,10 @@ class App:
         if not self.settings.data.get("mini_timer", SYSTEM != "Darwin"):
             self.mini.win.withdraw()
         self._build_menu()
+        try:
+            self.purge_deleted()
+        except Exception as e:
+            log_error(f"purge: {e!r}")
         self.statusbar = StatusBar(self)
         self._drain_loop()
         self.refresh_fast()
@@ -1098,6 +1132,9 @@ class App:
                          command=lambda: self.mark_selected(tree, "surfing"))
         menu.add_command(label="Remove from my lists (not counted)",
                          command=lambda: self.mark_selected(tree, None))
+        menu.add_separator()
+        menu.add_command(label="🗑 Delete this site's history…",
+                         command=lambda: self.delete_selected_history(tree))
 
         def popup(event):
             iid = tree.identify_row(event.y)
@@ -1319,15 +1356,96 @@ class App:
         if not keyword:
             return
         cfg = self.settings.load_config()
-        for lst in ("productive", "entertainment", "surfing"):
-            cfg[lst] = [e for e in cfg[lst] if e.lower() != keyword]
+        for lst in ("productive", "entertainment", "surfing", "ignored"):
+            cfg[lst] = [e for e in cfg.get(lst, []) if e.lower() != keyword]
         if target:
-            cfg[target].insert(0, keyword)
+            cfg.setdefault(target, []).insert(0, keyword)
         self.settings.save_config(cfg)
         self.tracker.cfg = cfg
         self.reapply_rules()
         self._fill_lists()
         self.refresh_slow()
+
+    # ---- deleting history ----
+    def delete_selected_history(self, tree):
+        sel = tree.selection()
+        if not sel:
+            return
+        label = tree.item(sel[0], "values")[0]
+        if tree is self.top_tree:
+            start = end = date.today()
+            period_text = "Today only"
+        else:
+            start, end = period_range(self.period_kind.get(), self.anchor)
+            period_text = (f"Only {start.strftime('%d %b %Y')}" if start == end else
+                           f"Only {start.strftime('%d %b')} – {end.strftime('%d %b %Y')}")
+        win = tk.Toplevel(self.root)
+        win.title("Delete history")
+        win.transient(self.root)
+        win.resizable(False, False)
+        win.grab_set()
+        F = self.F
+        ttk.Label(win, padding=(18, 16, 18, 4), font=(F, 12, "bold"),
+                  text=f"Delete “{label}” from your history?").pack(anchor="w")
+        ttk.Label(win, padding=(18, 0, 18, 8), wraplength=420, justify="left",
+                  text="The time, clicks and keystrokes recorded for it will be removed "
+                       "from reports on all your computers.").pack(anchor="w")
+        scope = tk.StringVar(value="period")
+        box = ttk.Frame(win, padding=(18, 0))
+        box.pack(fill="x")
+        ttk.Radiobutton(box, text=period_text, value="period", variable=scope).pack(anchor="w")
+        ttk.Radiobutton(box, text="All time", value="all", variable=scope).pack(anchor="w")
+        never = tk.BooleanVar(value=False)
+        ttk.Checkbutton(box, text="Also never track this site again", variable=never
+                        ).pack(anchor="w", pady=(8, 0))
+        btns = ttk.Frame(win, padding=18)
+        btns.pack(fill="x")
+
+        def go():
+            if scope.get() == "all":
+                a, b = "0000-01-01", "9999-12-31"
+            else:
+                a, b = start.isoformat(), end.isoformat()
+            win.destroy()
+            n = self.delete_history(label, a, b, never.get())
+            self.lbl_sync.config(text=f"Deleted “{label}” ({n} records on this computer)")
+        ttk.Button(btns, text="Cancel", command=win.destroy).pack(side="right")
+        ttk.Button(btns, text="🗑 Delete", command=go, style="Accent.TButton"
+                   ).pack(side="right", padx=6)
+
+    def delete_history(self, label, day_from, day_to, never=False):
+        cfg = self.settings.load_config()
+        cfg.setdefault("deleted", []).append({"label": label, "from": day_from,
+                                              "to": day_to})
+        if never and label.lower() not in [x.lower() for x in cfg.get("ignored", [])]:
+            cfg.setdefault("ignored", []).append(label.lower())
+            for lst in ("productive", "entertainment", "surfing"):
+                cfg[lst] = [e for e in cfg[lst] if e.lower() != label.lower()]
+        self.settings.save_config(cfg)
+        self.tracker.cfg = cfg
+        n = self.purge_deleted()
+        self._fill_lists()
+        self.refresh_slow()
+        return n
+
+    def purge_deleted(self):
+        """Physically remove deleted history from this computer's own database."""
+        entries = self.tracker.cfg.get("deleted", [])
+        if not entries:
+            return 0
+        conn = db_connect()
+        n = 0
+        for d in entries:
+            cur = conn.execute("DELETE FROM segments WHERE lower(label)=lower(?) AND "
+                               "day BETWEEN ? AND ?", (d.get("label", ""),
+                                                       d.get("from", "0000-01-01"),
+                                                       d.get("to", "9999-12-31")))
+            n += cur.rowcount
+        conn.commit()
+        conn.close()
+        self.tracker.current = None
+        threading.Thread(target=self.tracker.snapshot, daemon=True).start()
+        return n
 
     def mark_selected(self, tree, target):
         sel = tree.selection()
@@ -1825,7 +1943,8 @@ class App:
         self.list_boxes = {}
         for key, title, color in (("productive", "✅ Productive (counted)", COLORS["Productive"]),
                                   ("entertainment", "Entertainment", COLORS["Entertainment"]),
-                                  ("surfing", "Surfing", COLORS["Surfing"])):
+                                  ("surfing", "Surfing", COLORS["Surfing"]),
+                                  ("ignored", "🚫 Not tracked", "#6b7280")):
             col = ttk.Frame(cols)
             col.pack(side="left", fill="both", expand=True, padx=4)
             hl = tk.Label(col, text=title, fg=color, font=(F, 10, "bold"), bg=self.T["bg"])
@@ -1993,9 +2112,9 @@ class App:
         if folder:
             if self.settings.config_exists() and keep_remote_config:
                 remote = self.settings.load_config()   # merge lists from both laptops
-                for k in ("productive", "entertainment", "surfing"):
+                for k in ("productive", "entertainment", "surfing", "ignored", "deleted"):
                     for e in mine.get(k, []):
-                        if e not in remote[k]:
+                        if e not in remote.setdefault(k, []):
                             remote[k].append(e)
                 self.settings.save_config(remote)
             else:
@@ -2265,6 +2384,8 @@ class App:
             "SELECT device, day, start, end, category, label, app, title, task, clicks, "
             "keys FROM segments WHERE day BETWEEN ? AND ?",
             (start.isoformat(), end.isoformat()))
+        dele = deleted_index(self.tracker.cfg)
+        rows = [r for r in rows if not is_deleted(dele, r[5], r[1])]
         rows.sort(key=lambda r: r[2])
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f)

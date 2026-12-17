@@ -99,8 +99,8 @@ jobs:
       - run: ls -la out
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: desktop-v2.5
-          name: Focus Time Tracker 2.5 - desktop installers
+          tag_name: desktop-v2.6
+          name: Focus Time Tracker 2.6 - desktop installers
           target_commitish: ${{ github.sha }}
           make_latest: false
           body: |
